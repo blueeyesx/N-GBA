@@ -31,6 +31,9 @@ const TInt KFrameMicroSeconds = 16743;
 TUint16 gGameKeyMask = 0;
 TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
+TBool gCpuTimerFirstFired = EFalse;
+TBool gCpuFrameFirstStarted = EFalse;
+TBool gCpuFrameFirstCompleted = EFalse;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
 
@@ -1504,6 +1507,9 @@ void ActivateSelected(
                 NgbaPpuReset();
 
                 gFrameCount = 0;
+                gCpuTimerFirstFired = EFalse;
+                gCpuFrameFirstStarted = EFalse;
+                gCpuFrameFirstCompleted = EFalse;
                 gGameKeyMask = 0;
                 gGameTouchMask = 0;
 
@@ -1525,6 +1531,7 @@ void ActivateSelected(
 
                 if (timerReady) {
                     cpuActive = ETrue;
+                    LogMessage(_L("CPU START REQUESTED"));
 
                     cpuTimer.After(
                         cpuTimerStatus,
@@ -1720,6 +1727,12 @@ TInt RunWindowServer()
 
                                 const TBool timerReady =
                                     (timerError == KErrNone);
+
+                                LogMessage(
+                                    timerReady
+                                    ? _L("CPU TIMER CREATED: OK")
+                                    : _L("CPU TIMER CREATED: FAILED")
+                                );
 
                                 if (!timerReady) {
                                     LogMessage(_L("CPU TIMER CREATION FAILED"));
@@ -2076,7 +2089,7 @@ TInt RunWindowServer()
                                                     );
 
                                                     cpuActive = EFalse;
-                                                    LogMessage(_L("CPU EXECUTION PAUSED"));
+                                                    LogMessage(_L("CPU PAUSED BY BACK/ESCAPE INPUT"));
                                                 }
 
                                                 window.Invalidate();
@@ -2110,6 +2123,10 @@ TInt RunWindowServer()
                                             window.Invalidate();
                                         }
                                             else if (cpuActive && page == EGamePage) {
+                                                if (!gCpuTimerFirstFired) {
+                                                    gCpuTimerFirstFired = ETrue;
+                                                    LogMessage(_L("CPU TIMER FIRED: OK"));
+                                                }
                                                 previousAddress = cpu.lastAddress;
                                                 previousOpcode = cpu.lastOpcode;
 
@@ -2125,7 +2142,20 @@ TInt RunWindowServer()
                                                 const TBool drawThisFrame = !gSkipNext;
                                                 NgbaPpuSetRenderEnabled(drawThisFrame);
 
+                                                if (!gCpuFrameFirstStarted) {
+                                                    gCpuFrameFirstStarted = ETrue;
+                                                    LogMessage(_L("CPU FIRST FRAME: START"));
+                                                }
+
                                                 const TInt stepResult = NgbaPpuRunFrame(cpu);
+
+                                                if (!gCpuFrameFirstCompleted) {
+                                                    gCpuFrameFirstCompleted = ETrue;
+                                                    TBuf<64> firstFrameLog;
+                                                    firstFrameLog.Copy(_L("CPU FIRST FRAME: COMPLETE, RESULT:"));
+                                                    firstFrameLog.AppendNum(stepResult);
+                                                    LogMessage(firstFrameLog);
+                                                }
 
                                                 TTime frameEnd;
                                                 frameEnd.UniversalTime();
