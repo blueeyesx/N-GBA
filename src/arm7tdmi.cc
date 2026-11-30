@@ -815,10 +815,13 @@ namespace
         const TUint32 destination = cpu.r[1];
         const TUint32 control = cpu.r[2];
 
-        const TBool wordMode =
+        // Bit 24 = sumber tetap (fill), bit 26 = transfer 32-bit.
+        // (Sebelumnya tertukar, sehingga salinan 32-bit berubah menjadi
+        //  pengisian 16-bit dan kode/data di IWRAM/EWRAM rusak.)
+        const TBool fixedSource =
             (control & (1u << 24)) != 0;
 
-        const TBool fixedSource =
+        const TBool wordMode =
             (control & (1u << 26)) != 0;
 
         const TUint32 count =
