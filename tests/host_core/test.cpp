@@ -8,8 +8,8 @@ static int fails=0;
 #define CHECK(c,msg) do{ if(!(c)){printf("  FAIL: %s\n",msg);fails++;} else printf("  ok:   %s\n",msg);}while(0)
 static TUint8 rom[0x1000];
 static TUint16 px(int x,int y){ return NgbaPpuGetFrameBufferRgb555()[y*240+x]; }
-int runBoot(TUint32 cpsrOverride, int frames, TUint16& pxOut, TNgbaCpuState& cpu){
-    FILE* f=fopen("boot.rom","rb"); fread(rom,1,sizeof rom,f); fclose(f);
+int runBoot(TUint32 cpsrOverride, int frames, TUint16& pxOut, TNgbaCpuState& cpu, const char* name="boot.rom"){
+    FILE* f=fopen(name,"rb"); fread(rom,1,sizeof rom,f); fclose(f);
     NgbaMemoryInit(rom,sizeof rom);
     NgbaCpuReset(cpu); NgbaPpuReset();
     if(cpsrOverride) cpu.cpsr=cpsrOverride;
@@ -27,6 +27,10 @@ int main(){
     { TNgbaCpuState cpu; TUint16 p; runBoot(0,10,p,cpu);
       printf("  pixel=%04x halted=%d pc=%08x cpsr=%08x\n",p,cpu.halted,cpu.r[15],cpu.cpsr);
       CHECK(p==0x001F,"layar terbuka & backdrop merah tampil"); }
+    printf("[2b] Handler IRQ bersarang (pindah ke mode System)\n");
+    { TNgbaCpuState cpu; TUint16 p; runBoot(0,10,p,cpu,"nested.rom");
+      printf("  pixel=%04x pc=%08x cpsr=%08x sp=%08x\n",p,cpu.r[15],cpu.cpsr,cpu.r[13]);
+      CHECK(p==0x001F,"handler bersarang kembali dengan benar"); }
     printf("[3] KEYINPUT\n");
     { NgbaMemoryInit(rom,sizeof rom);
       CHECK(NgbaMemoryRead16(0x04000130)==0x03FF,"default: tidak ada tombol ditekan (0x03FF)");
@@ -66,6 +70,67 @@ int main(){
       NgbaPpuRenderLine(0);
       CHECK(px(0,0)==0x03E0,"tile BG tergambar (hijau)");
       CHECK(px(16,0)==0x0000,"area tanpa tile = backdrop"); }
+    printf("[8] Flash 128K: ID, program, hapus sektor, bank\n");
+    { NgbaMemoryInit(rom,sizeof rom); NgbaMemorySetSaveType(2);
+      // tulis byte lewat Write8 jika ada; pakai Write16 pada alamat genap tidak cocok -> pakai API byte
+      auto B=[&](TUint32 a,TUint8 v){ NgbaMemoryWrite8(0x0E000000+a,v); };
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0x90);
+      CHECK(NgbaMemoryRead16(0x0E000000)==(0x09C2),"ID Macronix 128K (C2,09)");
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0xF0);
+      CHECK((NgbaMemoryRead16(0x0E000000)&0xFF)==0xFF,"keluar mode ID, data kosong = FF");
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0xA0);B(0x0010,0x5A);
+      CHECK((NgbaMemoryRead16(0x0E000010)&0xFF)==0x5A,"program byte");
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0xB0);B(0x0000,1);
+      CHECK((NgbaMemoryRead16(0x0E000010)&0xFF)==0xFF,"bank 1 terpisah dari bank 0");
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0xB0);B(0x0000,0);
+      B(0x5555,0xAA);B(0x2AAA,0x55);B(0x5555,0x80);B(0x5555,0xAA);B(0x2AAA,0x55);B(0x0000,0x30);
+      CHECK((NgbaMemoryRead16(0x0E000010)&0xFF)==0xFF,"hapus sektor"); }
+    printf("[9] EEPROM via DMA3 (tulis lalu baca blok)\n");
+    { NgbaMemoryInit(rom,sizeof rom); NgbaMemorySetSaveType(3);
+      const TUint32 buf=0x02000000; int n=0;
+      auto bit=[&](int b){ NgbaMemoryWrite16(buf+2*(n++),b); };
+      // permintaan tulis: 1,0 + alamat 6 bit (=3) + 64 bit data + stop
+      bit(1);bit(0); for(int i=5;i>=0;i--) bit((3>>i)&1);
+      TUint64 data=0x0123456789ABCDEFull; for(int i=63;i>=0;i--) bit((data>>i)&1); bit(0);
+      NgbaMemoryWrite32(0x040000D4,buf); NgbaMemoryWrite32(0x040000D8,0x0D000000);
+      NgbaMemoryWrite32(0x040000DC,n|(0x8000u<<16));
+      // poll siap
+      CHECK((NgbaMemoryRead16(0x0D000000)&1)==1,"EEPROM siap (bit0=1)");
+      // permintaan baca: 1,1 + alamat 3 + stop
+      n=0; bit(1);bit(1); for(int i=5;i>=0;i--) bit((3>>i)&1); bit(0);
+      NgbaMemoryWrite32(0x040000D4,buf); NgbaMemoryWrite32(0x040000D8,0x0D000000);
+      NgbaMemoryWrite32(0x040000DC,n|(0x8000u<<16));
+      // baca 68 halfword
+      NgbaMemoryWrite32(0x040000D4,0x0D000000); NgbaMemoryWrite32(0x040000D8,0x02001000);
+      NgbaMemoryWrite32(0x040000DC,68|(0x8000u<<16));
+      TUint64 got=0; for(int i=0;i<64;i++) got=(got<<1)|(NgbaMemoryRead16(0x02001000+2*(4+i))&1);
+      printf("  dibaca=%016llx\n",(unsigned long long)got);
+      CHECK(got==data,"data 64-bit kembali sama persis"); }
+    printf("[10] Kondisi NV (0xF) = NOP, bukan UNSUPPORTED\n");
+    { static TUint8 r2[16]={0x00,0xF0,0x9C,0xFF, 0xFE,0xFF,0xFF,0xEA};
+      NgbaMemoryInit(r2,sizeof r2); TNgbaCpuState cpu; NgbaCpuReset(cpu);
+      int r=NgbaCpuStep(cpu);
+      CHECK(r==ENgbaCpuOk && cpu.r[15]==0x08000004,"instruksi NV dilewati"); }
+    printf("[11] SWI CpuSet: salin 32-bit vs isi 16-bit\n");
+    { static TUint8 r3[0x200]; TUint32 prog[]={0xE3A00408,0xE2800C01,0xE3A01402,0xE3A02404,0xE2822004,0xEF0B0000,0xEAFFFFFE};
+      memcpy(r3,prog,sizeof prog); TUint32 d[4]={0x11111111,0x22222222,0x33333333,0x44444444}; memcpy(r3+0x100,d,16);
+      NgbaMemoryInit(r3,sizeof r3); TNgbaCpuState cpu; NgbaCpuReset(cpu);
+      for(int i=0;i<7;i++) NgbaCpuStep(cpu);
+      CHECK(NgbaMemoryRead32(0x02000000)==0x11111111 && NgbaMemoryRead32(0x0200000C)==0x44444444,"copy 32-bit (bit26) menyalin 4 word berbeda"); }
+    printf("[12] SWI LZ77 (0x11) dan RLE (0x14)\n");
+    { static TUint8 r4[0x300]; TUint32 prog[]={0xE3A00408,0xE2800C01,0xE3A01402,0xEF110000, // LZ77
+          0xE3A00408,0xE2800C02,0xE3A01402,0xE2811010,0xEF140000,0xEAFFFFFE};
+      memcpy(r4,prog,sizeof prog);
+      TUint8 lz[]={0x10,0x08,0x00,0x00,0x08,0x41,0x42,0x43,0x44,0x10,0x03};
+      memcpy(r4+0x100,lz,sizeof lz);
+      TUint8 rl[]={0x30,0x05,0x00,0x00,0x82,0x58};
+      memcpy(r4+0x200,rl,sizeof rl);
+      NgbaMemoryInit(r4,sizeof r4); TNgbaCpuState cpu; NgbaCpuReset(cpu);
+      for(int i=0;i<12;i++) NgbaCpuStep(cpu);
+      TUint8 out[8]; for(int i=0;i<8;i++) out[i]=NgbaMemoryRead8(0x02000000+i);
+      CHECK(memcmp(out,"ABCDABCD",8)==0,"LZ77 -> ABCDABCD");
+      TUint8 o2[5]; for(int i=0;i<5;i++) o2[i]=NgbaMemoryRead8(0x02000010+i);
+      CHECK(memcmp(o2,"XXXXX",5)==0,"RLE -> XXXXX"); }
     printf("\n%s (%d gagal)\n",fails?"ADA YANG GAGAL":"SEMUA LULUS",fails);
     return fails;
 }

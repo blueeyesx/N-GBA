@@ -54,4 +54,31 @@ import struct
 rom=bytearray(0x1000)
 for a,w in words.items(): rom[a:a+4]=struct.pack('<I',w)
 open('boot.rom','wb').write(rom)
+NEST=True
 print(len(words),'words')
+
+# --- varian handler bersarang (mode System) ---
+words2=dict((a,w) for a,w in words.items() if a<0x100)
+h=[
+ 0xE14F3000,          # mrs r3, spsr
+ 0xE92D4008,          # stmfd sp!,{r3,lr}
+ mov(1,1),
+ add(2,0,2,0xC),
+ strh(1,2,2),         # ack IF SEBELUM IRQ diaktifkan
+ 0xE321F01F,          # msr cpsr_c,#0x1F  (System, IRQ on)
+ 0xE92D4003,          # stmfd sp!,{r0,r1,lr}
+ mov(3,3,4),
+ add(3,3,0x7F,0xC),
+ ldr(4,3,0xF8),
+ orr(4,4,1),
+ str_(4,3,0xF8),
+ 0xE8BD4003,          # ldmfd sp!,{r0,r1,lr}
+ 0xE321F092,          # msr cpsr_c,#0x92 (IRQ, I set)
+ 0xE8BD4008,          # ldmfd sp!,{r3,lr}
+ 0xE169F003,          # msr spsr_fc,r3
+ BXLR,
+]
+for i,w in enumerate(h): words2[0x100+4*i]=w
+rom2=bytearray(0x1000)
+for a,w in words2.items(): rom2[a:a+4]=struct.pack('<I',w)
+open('nested.rom','wb').write(rom2)
