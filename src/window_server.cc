@@ -89,6 +89,10 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     text2.AppendNum(static_cast<TInt>(NgbaMemoryRead16(0x04000208u) & 1u));
     text2.Append(_L(" CP:"));
     text2.AppendNumFixedWidthUC(aCpu.cpsr, EHex, 8);
+    text2.Append(_L(" R2:"));
+    text2.AppendNumFixedWidthUC(aCpu.r[2], EHex, 8);
+    text2.Append(_L(" R3:"));
+    text2.AppendNumFixedWidthUC(aCpu.r[3], EHex, 8);
 
     NgbaScreenViewSetStatus2(text2);
 }
@@ -245,6 +249,27 @@ void LogCpuDiagnostic(const char* diagnostic)
             )
         );
     }
+
+    LogMessage(message);
+}
+
+void LogRuntimeCpuStatus(const TNgbaCpuState& aCpu)
+{
+    TBuf<160> message;
+
+    message.Copy(_L("RUNTIME F:"));
+    message.AppendNum(static_cast<TInt>(gFrameCount));
+    message.Append(_L(" PC:"));
+    message.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
+    message.Append(_L(" OP:"));
+    message.AppendNumFixedWidthUC(aCpu.lastOpcode, EHex,
+        aCpu.lastInstructionSize == 2 ? 4 : 8);
+    message.Append(_L(" R2:"));
+    message.AppendNumFixedWidthUC(aCpu.r[2], EHex, 8);
+    message.Append(_L(" R3:"));
+    message.AppendNumFixedWidthUC(aCpu.r[3], EHex, 8);
+    message.Append(_L(" DC:"));
+    message.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
 
     LogMessage(message);
 }
@@ -2142,6 +2167,12 @@ TInt RunWindowServer()
 
                                                 ++gFrameCount;
                                                 UpdateGameStatus(cpu);
+
+                                                // Catat register CPU setiap 300 frame (sekitar 5 detik),
+                                                // agar log diagnostik berguna tanpa membanjiri file.
+                                                if ((gFrameCount % 300u) == 0u) {
+                                                    LogRuntimeCpuStatus(cpu);
+                                                }
 
                                                 if (stepResult != ENgbaCpuOk) {
                                                     cpuActive = EFalse;
