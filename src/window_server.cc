@@ -55,7 +55,7 @@ TUint16 GameKeyFromScanCode(TInt aScanCode)
     }
 }
 
-// Status satu baris di bawah layar game (frame, PC, DISPCNT).
+// Status game: frame, PC saat ini, DISPCNT, instruksi terakhir, dan mode CPU.
 void UpdateGameStatus(const TNgbaCpuState& aCpu)
 {
     TBuf<64> text;
@@ -66,6 +66,11 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     text.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
     text.Append(_L(" DC:"));
     text.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
+    text.Append(_L(" OP:"));
+    text.AppendNumFixedWidthUC(aCpu.lastOpcode, EHex,
+        aCpu.lastInstructionSize == 2 ? 4 : 8);
+    text.Append(_L(" T:"));
+    text.AppendNum((aCpu.cpsr & 0x20u) ? 1 : 0);
 
     if (aCpu.halted) {
         text.Append(_L(" HALT"));
@@ -73,7 +78,7 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
 
     NgbaScreenViewSetStatus(text);
 
-    // Baris kedua: IE, IF, IME, CPSR (membantu mencari penyebab layar putih).
+    // Baris kedua: IE, IF, IME, CPSR.
     TBuf<64> text2;
 
     text2.Copy(_L("IE:"));
