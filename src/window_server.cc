@@ -31,9 +31,6 @@ const TInt KFrameMicroSeconds = 16743;
 TUint16 gGameKeyMask = 0;
 TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
-TBool gCpuTimerFirstFired = EFalse;
-TBool gCpuFrameFirstStarted = EFalse;
-TBool gCpuFrameFirstCompleted = EFalse;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
 
@@ -58,7 +55,7 @@ TUint16 GameKeyFromScanCode(TInt aScanCode)
     }
 }
 
-// Status game: frame, PC saat ini, DISPCNT, instruksi terakhir, dan mode CPU.
+// Status satu baris di bawah layar game (frame, PC, DISPCNT).
 void UpdateGameStatus(const TNgbaCpuState& aCpu)
 {
     TBuf<64> text;
@@ -69,11 +66,6 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     text.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
     text.Append(_L(" DC:"));
     text.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
-    text.Append(_L(" OP:"));
-    text.AppendNumFixedWidthUC(aCpu.lastOpcode, EHex,
-        aCpu.lastInstructionSize == 2 ? 4 : 8);
-    text.Append(_L(" T:"));
-    text.AppendNum((aCpu.cpsr & 0x20u) ? 1 : 0);
 
     if (aCpu.halted) {
         text.Append(_L(" HALT"));
@@ -81,7 +73,7 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
 
     NgbaScreenViewSetStatus(text);
 
-    // Baris kedua: IE, IF, IME, CPSR.
+    // Baris kedua: IE, IF, IME, CPSR (membantu mencari penyebab layar putih).
     TBuf<64> text2;
 
     text2.Copy(_L("IE:"));
@@ -92,10 +84,6 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     text2.AppendNum(static_cast<TInt>(NgbaMemoryRead16(0x04000208u) & 1u));
     text2.Append(_L(" CP:"));
     text2.AppendNumFixedWidthUC(aCpu.cpsr, EHex, 8);
-    text2.Append(_L(" R2:"));
-    text2.AppendNumFixedWidthUC(aCpu.r[2], EHex, 8);
-    text2.Append(_L(" R3:"));
-    text2.AppendNumFixedWidthUC(aCpu.r[3], EHex, 8);
 
     NgbaScreenViewSetStatus2(text2);
 }
@@ -252,27 +240,6 @@ void LogCpuDiagnostic(const char* diagnostic)
             )
         );
     }
-
-    LogMessage(message);
-}
-
-void LogRuntimeCpuStatus(const TNgbaCpuState& aCpu)
-{
-    TBuf<160> message;
-
-    message.Copy(_L("RUNTIME F:"));
-    message.AppendNum(static_cast<TInt>(gFrameCount));
-    message.Append(_L(" PC:"));
-    message.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
-    message.Append(_L(" OP:"));
-    message.AppendNumFixedWidthUC(aCpu.lastOpcode, EHex,
-        aCpu.lastInstructionSize == 2 ? 4 : 8);
-    message.Append(_L(" R2:"));
-    message.AppendNumFixedWidthUC(aCpu.r[2], EHex, 8);
-    message.Append(_L(" R3:"));
-    message.AppendNumFixedWidthUC(aCpu.r[3], EHex, 8);
-    message.Append(_L(" DC:"));
-    message.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
 
     LogMessage(message);
 }
@@ -1507,9 +1474,6 @@ void ActivateSelected(
                 NgbaPpuReset();
 
                 gFrameCount = 0;
-                gCpuTimerFirstFired = EFalse;
-                gCpuFrameFirstStarted = EFalse;
-                gCpuFrameFirstCompleted = EFalse;
                 gGameKeyMask = 0;
                 gGameTouchMask = 0;
 
@@ -1531,7 +1495,6 @@ void ActivateSelected(
 
                 if (timerReady) {
                     cpuActive = ETrue;
-                    LogMessage(_L("CPU START REQUESTED"));
 
                     cpuTimer.After(
                         cpuTimerStatus,
@@ -1727,12 +1690,6 @@ TInt RunWindowServer()
 
                                 const TBool timerReady =
                                     (timerError == KErrNone);
-
-                                LogMessage(
-                                    timerReady
-                                    ? _L("CPU TIMER CREATED: OK")
-                                    : _L("CPU TIMER CREATED: FAILED")
-                                );
 
                                 if (!timerReady) {
                                     LogMessage(_L("CPU TIMER CREATION FAILED"));
@@ -2089,7 +2046,7 @@ TInt RunWindowServer()
                                                     );
 
                                                     cpuActive = EFalse;
-                                                    LogMessage(_L("CPU PAUSED BY BACK/ESCAPE INPUT"));
+                                                    LogMessage(_L("CPU EXECUTION PAUSED"));
                                                 }
 
                                                 window.Invalidate();
@@ -2123,10 +2080,6 @@ TInt RunWindowServer()
                                             window.Invalidate();
                                         }
                                             else if (cpuActive && page == EGamePage) {
-                                                if (!gCpuTimerFirstFired) {
-                                                    gCpuTimerFirstFired = ETrue;
-                                                    LogMessage(_L("CPU TIMER FIRED: OK"));
-                                                }
                                                 previousAddress = cpu.lastAddress;
                                                 previousOpcode = cpu.lastOpcode;
 
@@ -2142,20 +2095,7 @@ TInt RunWindowServer()
                                                 const TBool drawThisFrame = !gSkipNext;
                                                 NgbaPpuSetRenderEnabled(drawThisFrame);
 
-                                                if (!gCpuFrameFirstStarted) {
-                                                    gCpuFrameFirstStarted = ETrue;
-                                                    LogMessage(_L("CPU FIRST FRAME: START"));
-                                                }
-
                                                 const TInt stepResult = NgbaPpuRunFrame(cpu);
-
-                                                if (!gCpuFrameFirstCompleted) {
-                                                    gCpuFrameFirstCompleted = ETrue;
-                                                    TBuf<64> firstFrameLog;
-                                                    firstFrameLog.Copy(_L("CPU FIRST FRAME: COMPLETE, RESULT:"));
-                                                    firstFrameLog.AppendNum(stepResult);
-                                                    LogMessage(firstFrameLog);
-                                                }
 
                                                 TTime frameEnd;
                                                 frameEnd.UniversalTime();
@@ -2197,12 +2137,6 @@ TInt RunWindowServer()
 
                                                 ++gFrameCount;
                                                 UpdateGameStatus(cpu);
-
-                                                // Catat register CPU setiap 300 frame (sekitar 5 detik),
-                                                // agar log diagnostik berguna tanpa membanjiri file.
-                                                if ((gFrameCount % 300u) == 0u) {
-                                                    LogRuntimeCpuStatus(cpu);
-                                                }
 
                                                 if (stepResult != ENgbaCpuOk) {
                                                     cpuActive = EFalse;

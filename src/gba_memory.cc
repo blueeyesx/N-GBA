@@ -488,19 +488,6 @@ namespace
     // Mencari penanda library save pada ROM (EEPROM_V, FLASH1M_V, ...).
     TUint8 gScanBuffer[0x10000 + 16];
 
-    // Bandingkan penanda ROM tanpa bergantung pada deklarasi memcmp
-    // yang tidak tersedia pada sebagian toolchain Symbian.
-    TBool BytesEqual(const TUint8* aData, const char* aText, TInt aLength)
-    {
-        for (TInt i = 0; i < aLength; ++i)
-        {
-            if (aData[i] != static_cast<TUint8>(aText[i]))
-                return EFalse;
-        }
-
-        return ETrue;
-    }
-
     void DetectSaveType()
     {
         gSaveType = ESaveSram;
@@ -531,35 +518,35 @@ namespace
                 const TInt left = n - i;
 
                 if (c == 'F' && left >= 9 &&
-                    BytesEqual(t, "FLASH1M_V", 9))
+                    memcmp(t, "FLASH1M_V", 9) == 0)
                 {
                     gSaveType = ESaveFlash128;
                     return;
                 }
 
                 if (c == 'F' && left >= 10 &&
-                    BytesEqual(t, "FLASH512_V", 10))
+                    memcmp(t, "FLASH512_V", 10) == 0)
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'F' && left >= 7 &&
-                    BytesEqual(t, "FLASH_V", 7))
+                    memcmp(t, "FLASH_V", 7) == 0)
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'E' && left >= 8 &&
-                    BytesEqual(t, "EEPROM_V", 8))
+                    memcmp(t, "EEPROM_V", 8) == 0)
                 {
                     gSaveType = ESaveEeprom;
                     return;
                 }
 
                 if (c == 'S' && left >= 6 &&
-                    BytesEqual(t, "SRAM_V", 6))
+                    memcmp(t, "SRAM_V", 6) == 0)
                     sawSram = ETrue;
             }
 
@@ -1569,4 +1556,18 @@ void NgbaMemoryTickTimers(TInt aCycles)
 
         gTimerCounter[i] = counter;
     }
+}
+
+// IE & IF langsung dari register I/O (tanpa jalur baca per-byte).
+// Dipanggil pada setiap instruksi CPU, jadi harus murah.
+TUint16 NgbaMemoryPendingIrq()
+{
+    const TUint16 ie = static_cast<TUint16>(gIo[0x200] | (gIo[0x201] << 8));
+    const TUint16 irf = static_cast<TUint16>(gIo[0x202] | (gIo[0x203] << 8));
+    return static_cast<TUint16>(ie & irf);
+}
+
+TBool NgbaMemoryImeEnabled()
+{
+    return (gIo[0x208] & 1u) != 0;
 }

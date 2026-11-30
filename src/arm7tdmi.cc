@@ -1964,7 +1964,8 @@ namespace
         if (condition == 0xFu)
             return ENgbaCpuOk;
 
-        if (!ConditionPassed(cpu.cpsr, condition))
+        // Kondisi AL (0xE) paling sering: lewati pemanggilan fungsi.
+        if (condition != 0xEu && !ConditionPassed(cpu.cpsr, condition))
             return ENgbaCpuOk;
 
         // BX: perpindahan ARM / Thumb.
@@ -3021,13 +3022,10 @@ namespace
         if ((cpu.cpsr & KFlagI) != 0)
             return EFalse;
 
-        if ((NgbaMemoryRead16(0x04000208u) & 1u) == 0)
+        if (NgbaMemoryPendingIrq() == 0)
             return EFalse;
 
-        const TUint16 ie = NgbaMemoryRead16(0x04000200u);
-        const TUint16 irf = NgbaMemoryRead16(0x04000202u);
-
-        if ((ie & irf) == 0)
+        if (!NgbaMemoryImeEnabled())
             return EFalse;
 
         // Jika BIOS asli terpetakan di 0x00000018, masuk ke vektor hardware IRQ.
@@ -3154,9 +3152,7 @@ TInt NgbaCpuStep(TNgbaCpuState& cpu)
 
     if (cpu.halted)
     {
-        const TUint16 pending =
-            NgbaMemoryRead16(0x04000200u) &
-            NgbaMemoryRead16(0x04000202u);
+        const TUint16 pending = NgbaMemoryPendingIrq();
 
         if (pending == 0)
         {

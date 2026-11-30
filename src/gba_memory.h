@@ -108,6 +108,10 @@ TBool NgbaMemoryTakeHaltRequest();
 // (Biasanya terdeteksi otomatis dari ROM.)
 void NgbaMemorySetSaveType(TInt aType);
 
+// IE & IF (tanpa IME) dan status IME, langsung dari register I/O.
+TUint16 NgbaMemoryPendingIrq();
+TBool NgbaMemoryImeEnabled();
+
 // Menulis file .sav (di samping ROM) bila data save berubah.
 void NgbaMemoryFlushSave();
 
