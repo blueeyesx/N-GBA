@@ -54,3 +54,11 @@ Golden Sun dan Yu-Gi-Oh! GX sudah tampil, game lain masih putih/berhenti.
 
 Belum bisa dipastikan: game yang putih dengan "DC:0080 HALT" (menunggu IRQ
 yang tak pernah datang). Tanpa ROM-nya saya hanya bisa menambah diagnosa.
+
+## Pembaruan 3: bug CpuSet (penyebab banyak game putih/crash)
+SWI 0x0B (CpuSet) membaca bit kontrol terbalik: bit 24 = sumber tetap (fill),
+bit 26 = mode 32-bit. Salinan 32-bit sebelumnya berubah menjadi pengisian
+halfword yang sama, sehingga kode yang disalin ke IWRAM/EWRAM rusak
+(log Sims 2 / Urbz: PC:030031D0 berisi pola 5FF65FF6; Harvest Moon: EWRAM
+kosong). Sudah diperbaiki dan diuji (tests/host_core: tes 11 dan 12, plus
+LZ77 dan RLE).
