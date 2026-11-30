@@ -1,4 +1,3 @@
-
 name: N-GBA - Nokia E6 Native GUI
 
 on:
@@ -219,6 +218,48 @@ jobs:
 
           echo "TRAPD removal verified."
 
+      - name: Patch Symbian memcmp compatibility
+        shell: bash
+        run: |
+          set -e
+
+          python - "$PROJECT/src" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          src_dir = pathlib.Path(sys.argv[1])
+
+          helper = (
+              "#include <e32std.h>\n"
+              "static inline int symbian_memcmp("
+              "const void* aLeft, const void* aRight, unsigned int aLen) {\n"
+              "    return Mem::Compare(\n"
+              "        static_cast<const TUint8*>(aLeft),\n"
+              "        static_cast<TInt>(aLen),\n"
+              "        static_cast<const TUint8*>(aRight),\n"
+              "        static_cast<TInt>(aLen)\n"
+              "    );\n"
+              "}\n\n"
+          )
+
+          for file_path in sorted(src_dir.glob("*.cc")):
+              content = file_path.read_text(encoding="utf-8")
+              updated, count = re.subn(r"\bmemcmp\s*\(", "symbian_memcmp(", content)
+              if count > 0:
+                  if "symbian_memcmp(const void*" not in updated:
+                      updated = helper + updated
+                  file_path.write_text(updated, encoding="utf-8")
+                  print(f"Patched {count} memcmp call(s) in {file_path.name}.")
+          PY
+
+          if grep -rnE '\bmemcmp\s*\(' "$PROJECT/src"; then
+            echo "ERROR: Unpatched memcmp() remains."
+            exit 1
+          fi
+
+          echo "Symbian memcmp compatibility verified."
+
       - name: Configure CMake
         shell: bash
         run: |
@@ -356,6 +397,11 @@ jobs:
           if grep -nE 'TRAPD|CTrapCleanup|TTrap' \
             "$PROJECT/src/window_server.cc"; then
             echo "ERROR: Unsupported trap symbols detected."
+            exit 1
+          fi
+
+          if grep -rnE '\bmemcmp\s*\(' "$PROJECT/src"; then
+            echo "ERROR: Unsupported memcmp() symbol detected."
             exit 1
           fi
 
