@@ -488,6 +488,19 @@ namespace
     // Mencari penanda library save pada ROM (EEPROM_V, FLASH1M_V, ...).
     TUint8 gScanBuffer[0x10000 + 16];
 
+    // Bandingkan penanda ROM tanpa bergantung pada deklarasi memcmp
+    // yang tidak tersedia pada sebagian toolchain Symbian.
+    TBool BytesEqual(const TUint8* aData, const char* aText, TInt aLength)
+    {
+        for (TInt i = 0; i < aLength; ++i)
+        {
+            if (aData[i] != static_cast<TUint8>(aText[i]))
+                return EFalse;
+        }
+
+        return ETrue;
+    }
+
     void DetectSaveType()
     {
         gSaveType = ESaveSram;
@@ -518,35 +531,35 @@ namespace
                 const TInt left = n - i;
 
                 if (c == 'F' && left >= 9 &&
-                    memcmp(t, "FLASH1M_V", 9) == 0)
+                    BytesEqual(t, "FLASH1M_V", 9))
                 {
                     gSaveType = ESaveFlash128;
                     return;
                 }
 
                 if (c == 'F' && left >= 10 &&
-                    memcmp(t, "FLASH512_V", 10) == 0)
+                    BytesEqual(t, "FLASH512_V", 10))
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'F' && left >= 7 &&
-                    memcmp(t, "FLASH_V", 7) == 0)
+                    BytesEqual(t, "FLASH_V", 7))
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'E' && left >= 8 &&
-                    memcmp(t, "EEPROM_V", 8) == 0)
+                    BytesEqual(t, "EEPROM_V", 8))
                 {
                     gSaveType = ESaveEeprom;
                     return;
                 }
 
                 if (c == 'S' && left >= 6 &&
-                    memcmp(t, "SRAM_V", 6) == 0)
+                    BytesEqual(t, "SRAM_V", 6))
                     sawSram = ETrue;
             }
 
