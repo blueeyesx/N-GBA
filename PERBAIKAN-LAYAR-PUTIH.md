@@ -62,3 +62,12 @@ halfword yang sama, sehingga kode yang disalin ke IWRAM/EWRAM rusak
 (log Sims 2 / Urbz: PC:030031D0 berisi pola 5FF65FF6; Harvest Moon: EWRAM
 kosong). Sudah diperbaiki dan diuji (tests/host_core: tes 11 dan 12, plus
 LZ77 dan RLE).
+
+## Pembaruan 4: kecepatan dan audit
+- Setiap instruksi CPU tadinya membaca IME/IE/IF lewat jalur baca per-byte
+  (6 pembacaan lambat per instruksi). Kini langsung dari register I/O.
+  Di PC kecepatan interpreter naik sekitar 3-4x pada benchmark sederhana
+  (belum diukur di E6; hasil di ponsel akan lebih kecil).
+- Audit tambahan terhadap nilai referensi (tests/host_core/audit.cpp):
+  Div, DivArm, Sqrt, ArcTan2, BitUnPack, Diff8, mode 3/4, sprite, alpha blend
+  semuanya benar. Bug CpuSet adalah satu-satunya selisih yang ditemukan.
