@@ -231,15 +231,16 @@ jobs:
           src_dir = pathlib.Path(sys.argv[1])
 
           helper = (
-              "#include <e32std.h>\n"
               "static inline int symbian_memcmp("
-              "const void* aLeft, const void* aRight, unsigned int aLen) {\n"
-              "    return Mem::Compare(\n"
-              "        static_cast<const TUint8*>(aLeft),\n"
-              "        static_cast<TInt>(aLen),\n"
-              "        static_cast<const TUint8*>(aRight),\n"
-              "        static_cast<TInt>(aLen)\n"
-              "    );\n"
+              "const void* aLeft, const void* aRight, decltype(sizeof(0)) aLen) {\n"
+              "    const unsigned char* l = static_cast<const unsigned char*>(aLeft);\n"
+              "    const unsigned char* r = static_cast<const unsigned char*>(aRight);\n"
+              "    for (decltype(sizeof(0)) i = 0; i < aLen; ++i) {\n"
+              "        if (l[i] != r[i]) {\n"
+              "            return (l[i] < r[i]) ? -1 : 1;\n"
+              "        }\n"
+              "    }\n"
+              "    return 0;\n"
               "}\n\n"
           )
 
