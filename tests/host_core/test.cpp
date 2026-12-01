@@ -131,6 +131,15 @@ int main(){
       CHECK(memcmp(out,"ABCDABCD",8)==0,"LZ77 -> ABCDABCD");
       TUint8 o2[5]; for(int i=0;i<5;i++) o2[i]=NgbaMemoryRead8(0x02000010+i);
       CHECK(memcmp(o2,"XXXXX",5)==0,"RLE -> XXXXX"); }
+    printf("[13] RegisterRamReset: IWRAM 512 byte terakhir tetap, layar forced blank\n");
+    { NgbaMemoryInit(rom,sizeof rom); NgbaPpuReset();
+      NgbaMemoryWrite32(0x03007FFC,0x03000100); NgbaMemoryWrite32(0x03000000,0xDEADBEEF);
+      NgbaMemoryWrite16(0x05000000,0x7FFF);
+      NgbaMemoryRegisterRamReset(0xFF);
+      CHECK(NgbaMemoryRead32(0x03007FFC)==0x03000100,"vektor IRQ 0x03007FFC tidak terhapus");
+      CHECK(NgbaMemoryRead32(0x03000000)==0,"IWRAM bawah terhapus");
+      CHECK(NgbaMemoryRead16(0x05000000)==0,"palet terhapus");
+      CHECK(NgbaMemoryRead16(0x04000000)==0x0080,"DISPCNT = 0x0080 (forced blank)"); }
     printf("\n%s (%d gagal)\n",fails?"ADA YANG GAGAL":"SEMUA LULUS",fails);
     return fails;
 }
