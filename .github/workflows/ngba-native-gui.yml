@@ -164,6 +164,9 @@ jobs:
           cp src/gba_audio.h \
             "$PROJECT/src/gba_audio.h"
 
+          cp src/gba_audio.h \
+            "$PROJECT/gba_audio.h"
+
           cp src/gba_audio.cc \
             "$PROJECT/src/gba_audio.cc"
 
@@ -263,6 +266,12 @@ jobs:
               Symbian::BitmapGdi
               Symbian::FontStore
               Symbian::FileServer
+              Symbian::AudioStream
+          )
+
+          symbian_enable_native_leaves(
+              ngba_native_gui
+              SOURCES app.cc
           )
 
           target_compile_options(
