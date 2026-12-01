@@ -290,7 +290,6 @@ jobs:
           all_text = "\n".join(f.read_text(encoding="utf-8") for f in all_files if f.is_file())
           header_text = "\n".join(f.read_text(encoding="utf-8") for f in header_files if f.is_file())
 
-          # Collect integer constants defined across headers and sources for size estimation
           const_map = {}
           for m in re.finditer(r"\b(?:constexpr|const)\s+(?:unsigned\s+|signed\s+)?(?:int|long|size_t|uint\d+_t|int\d+_t)\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", all_text):
               const_map[m.group(1)] = m.group(2).strip()
@@ -368,7 +367,6 @@ jobs:
               raw = cc.read_text(encoding="utf-8")
               sanitized = strip_comments_and_strings_keep_len(raw)
 
-              # Build line-to-brace-depth map (ignoring namespace blocks)
               depth = 0
               ns_pending = False
               line_depth = {}
@@ -422,7 +420,6 @@ jobs:
 
           candidates.sort(key=lambda item: item[0], reverse=True)
 
-          # Move largest static buffers to heap until at least 768 KiB is freed from .bss
           selected_by_file = {}
           freed_bytes = 0
           for item in candidates:
@@ -435,7 +432,6 @@ jobs:
 
           for cc, items in selected_by_file.items():
               text = cc.read_text(encoding="utf-8")
-              # Replace definitions from bottom to top to preserve offsets
               for est_bytes, _, start, end, indent, is_static, base_type, name, dims_tuple in sorted(items, key=lambda x: x[2], reverse=True):
                   original_stmt = text[start:end]
                   assert "\n" not in original_stmt and original_stmt.endswith(";"), f"Unexpected match span: {original_stmt!r}"
@@ -540,31 +536,73 @@ jobs:
         run: |
           set -e
 
-          cp symbian.toml "$PROJECT/symbian.toml"
+          echo "=== Default symbian.toml from symbian init ==="
+          cat "$PROJECT/symbian.toml"
 
-          python3 - "$PROJECT/symbian.toml" \
+          python3 - "$PROJECT/symbian.toml" "symbian.toml" \
             "${{ matrix.architecture }}" <<'PY'
+          import json
           import pathlib
           import re
           import sys
+          import tomllib
 
-          path = pathlib.Path(sys.argv[1])
-          architecture = sys.argv[2]
+          target_path = pathlib.Path(sys.argv[1])
+          repo_path = pathlib.Path(sys.argv[2])
+          architecture = sys.argv[3]
 
-          content = path.read_text(encoding="utf-8")
+          target_text = target_path.read_text(encoding="utf-8")
+          repo_data = tomllib.loads(repo_path.read_text(encoding="utf-8"))
 
-          content, count = re.subn(
-              r'(?m)^(\s*architecture\s*=\s*)["\'][^"\']+["\'](.*)$',
-              lambda m: f'{m.group(1)}"{architecture}"{m.group(2)}',
-              content,
-              count=1
+          flat = {}
+          for k, v in repo_data.items():
+              if isinstance(v, dict):
+                  flat.update(v)
+              else:
+                  flat[k] = v
+
+          flat["architecture"] = architecture
+          flat.setdefault("stack_size", 131072)
+          flat.setdefault("heap_min", 1048576)
+          flat.setdefault("heap_max", 67108864)
+
+          allowed_keys = (
+              "type",
+              "uid3",
+              "architecture",
+              "vendor",
+              "version",
+              "capabilities",
+              "stack_size",
+              "heap_min",
+              "heap_max",
           )
 
-          if count != 1:
-              raise SystemExit("ERROR: Architecture setting not found in symbian.toml.")
+          def to_toml_literal(val):
+              if isinstance(val, bool):
+                  return "true" if val else "false"
+              if isinstance(val, int):
+                  return str(val)
+              if isinstance(val, (str, list)):
+                  return json.dumps(val)
+              raise TypeError(f"Unsupported TOML value: {val!r}")
 
-          path.write_text(content, encoding="utf-8")
-          print(path.read_text(encoding="utf-8"))
+          for key in allowed_keys:
+              if key not in flat:
+                  continue
+              literal = to_toml_literal(flat[key])
+              pattern = rf"(?m)^(\s*{re.escape(key)}\s*=\s*).*$"
+              if re.search(pattern, target_text):
+                  target_text = re.sub(pattern, rf"\g<1>{literal}", target_text, count=1)
+              else:
+                  if not target_text.endswith("\n"):
+                      target_text += "\n"
+                  target_text += f"{key} = {literal}\n"
+
+          target_path.write_text(target_text, encoding="utf-8")
+
+          print("=== Final merged symbian.toml ===")
+          print(target_path.read_text(encoding="utf-8"))
           PY
 
       - name: Verify sources
