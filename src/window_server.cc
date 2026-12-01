@@ -5,7 +5,6 @@
 #include "gba_memory.h"
 #include "gba_ppu.h"
 #include "gba_screen_view.h"
-#include "gba_audio_output.h"
 
 #include <e32base.h>
 #include <e32std.h>
@@ -1584,18 +1583,6 @@ void ActivateSelected(
                 successEntry.Append(loadedRomName);
                 LogMessage(successEntry);
 
-                // Audio is optional: failure must never prevent a ROM from running.
-                const TInt audioError = NgbaAudioOutputStart();
-                if (audioError == KErrNone) {
-                    LogMessage(_L("AUDIO OUTPUT START REQUESTED"));
-                }
-                else {
-                    TBuf<64> audioLog;
-                    audioLog.Copy(_L("AUDIO OUTPUT START FAILED: "));
-                    audioLog.AppendNum(audioError);
-                    LogMessage(audioLog);
-                }
-
                 if (timerReady) {
                     cpuActive = ETrue;
 
@@ -1693,22 +1680,11 @@ void GoBack(
 
 TInt RunWindowServer()
 {
-    // Keep the existing Window Server request loop, but install an active
-    // scheduler so audio and other Symbian active objects can be dispatched
-    // explicitly with RunIfReady() after each kernel wake-up.
-    CActiveScheduler* scheduler = new CActiveScheduler;
-    if (scheduler == NULL) {
-        return KErrNoMemory;
-    }
-    CActiveScheduler::Install(scheduler);
-
     RWsSession session;
 
     TInt error = session.Connect();
 
     if (error != KErrNone) {
-        CActiveScheduler::Install(NULL);
-        delete scheduler;
         return error;
     }
 
@@ -1834,15 +1810,6 @@ TInt RunWindowServer()
 
                                 while (running) {
                                     User::WaitForAnyRequest();
-
-                                    // Dispatch completed Symbian active objects without
-                                    // replacing the stable Window Server event loop.
-                                    TInt activeError = KErrNone;
-                                    while (CActiveScheduler::RunIfReady(activeError, CActive::EPriorityIdle)) {
-                                    }
-                                    if (activeError != KErrNone) {
-                                        LogMessage(_L("ACTIVE SCHEDULER CALLBACK ERROR"));
-                                    }
 
                                     // --------------------------------
                                     // EVENT INPUT
@@ -2432,19 +2399,12 @@ TInt RunWindowServer()
         }
     }
 
-    // Stop the asynchronous MDA stream while the GUI active scheduler
-    // is still installed. Audio shutdown must not stop the GUI scheduler.
-    NgbaAudioOutputShutdown();
-
     NgbaScreenViewShutdown();
     NgbaReleaseRom();
 
     LogMessage(_L("APPLICATION SHUTDOWN"));
 
     session.Close();
-
-    CActiveScheduler::Install(NULL);
-    delete scheduler;
     return error;
 }
 
