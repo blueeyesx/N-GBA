@@ -1,3 +1,4 @@
+
 name: N-GBA - Nokia E6 Native GUI
 
 on:
@@ -9,8 +10,6 @@ on:
       - "src/window_server.h"
       - "src/rom_loader.cc"
       - "src/rom_loader.h"
-      - "src/rom_browser.cc"
-      - "src/rom_browser.h"
       - "src/arm7tdmi.cc"
       - "src/arm7tdmi.h"
       - "src/gba_memory.cc"
@@ -55,8 +54,8 @@ jobs:
         shell: bash
         run: |
           set -e
-          python3 -m pip install --upgrade pip
-          python3 -m pip install symbian-platform==0.3.0
+          python -m pip install --upgrade pip
+          python -m pip install symbian-platform==0.3.0
           symbian doctor
 
       - name: Download Symbian SDK
@@ -131,33 +130,50 @@ jobs:
 
           cp src/app.cc "$PROJECT/app.cc"
 
-          cp src/window_server.cc "$PROJECT/src/window_server.cc"
-          cp src/window_server.h "$PROJECT/src/window_server.h"
+          cp src/window_server.cc \
+            "$PROJECT/src/window_server.cc"
 
-          cp src/rom_loader.h "$PROJECT/src/rom_loader.h"
-          cp src/rom_loader.cc "$PROJECT/src/rom_loader.cc"
+          cp src/window_server.h \
+            "$PROJECT/window_server.h"
 
-          if [ -f src/rom_browser.h ]; then
-            cp src/rom_browser.h "$PROJECT/src/rom_browser.h"
-          fi
-          if [ -f src/rom_browser.cc ]; then
-            cp src/rom_browser.cc "$PROJECT/src/rom_browser.cc"
-          fi
+          cp src/window_server.h \
+            "$PROJECT/src/window_server.h"
 
-          cp src/arm7tdmi.h "$PROJECT/src/arm7tdmi.h"
-          cp src/arm7tdmi.cc "$PROJECT/src/arm7tdmi.cc"
+          cp src/rom_loader.h \
+            "$PROJECT/src/rom_loader.h"
 
-          cp src/gba_memory.h "$PROJECT/src/gba_memory.h"
-          cp src/gba_memory.cc "$PROJECT/src/gba_memory.cc"
+          cp src/rom_loader.cc \
+            "$PROJECT/src/rom_loader.cc"
 
-          cp src/gba_ppu.h "$PROJECT/src/gba_ppu.h"
-          cp src/gba_ppu.cc "$PROJECT/src/gba_ppu.cc"
+          cp src/arm7tdmi.h \
+            "$PROJECT/src/arm7tdmi.h"
 
-          cp src/gba_screen_view.h "$PROJECT/src/gba_screen_view.h"
-          cp src/gba_screen_view.cc "$PROJECT/src/gba_screen_view.cc"
+          cp src/arm7tdmi.cc \
+            "$PROJECT/src/arm7tdmi.cc"
 
-          cp src/cpu_selftest.h "$PROJECT/src/cpu_selftest.h"
-          cp src/cpu_selftest.cc "$PROJECT/src/cpu_selftest.cc"
+          cp src/gba_memory.h \
+            "$PROJECT/src/gba_memory.h"
+
+          cp src/gba_memory.cc \
+            "$PROJECT/src/gba_memory.cc"
+
+          cp src/gba_ppu.h \
+            "$PROJECT/src/gba_ppu.h"
+
+          cp src/gba_ppu.cc \
+            "$PROJECT/src/gba_ppu.cc"
+
+          cp src/gba_screen_view.h \
+            "$PROJECT/src/gba_screen_view.h"
+
+          cp src/gba_screen_view.cc \
+            "$PROJECT/src/gba_screen_view.cc"
+
+          cp src/cpu_selftest.h \
+            "$PROJECT/src/cpu_selftest.h"
+
+          cp src/cpu_selftest.cc \
+            "$PROJECT/src/cpu_selftest.cc"
 
           rm -f "$PROJECT/src/app.cc"
           rm -f "$PROJECT/src/main.cpp"
@@ -169,48 +185,33 @@ jobs:
         run: |
           set -e
 
-          python3 - "$PROJECT/src/window_server.cc" <<'PY'
+          python - "$PROJECT/src/window_server.cc" <<'PY'
           import pathlib
-          import re
           import sys
 
           path = pathlib.Path(sys.argv[1])
-          content = path.read_text(encoding="utf-8")
+          content = path.read_text()
 
-          match = re.search(r"\bint\s+GuiWindowServerMain\s*\([^)]*\)\s*\{", content)
-          if not match:
-              raise SystemExit("ERROR: GuiWindowServerMain() definition not found.")
+          marker = "int GuiWindowServerMain()"
 
-          start = match.start()
-          brace_open = match.end() - 1
-          depth = 0
-          end = None
+          if content.count(marker) != 1:
+              raise SystemExit(
+                  "ERROR: GuiWindowServerMain() not found exactly once."
+              )
 
-          for idx in range(brace_open, len(content)):
-              ch = content[idx]
-              if ch == "{":
-                  depth += 1
-              elif ch == "}":
-                  depth -= 1
-                  if depth == 0:
-                      end = idx + 1
-                      break
+          prefix = content.split(marker, 1)[0]
 
-          if end is None:
-              raise SystemExit("ERROR: Unbalanced braces in GuiWindowServerMain().")
+          replacement = """int GuiWindowServerMain() {
+              return RunWindowServer();
+          }
+          """
 
-          replacement = (
-              "int GuiWindowServerMain() {\n"
-              "    return RunWindowServer();\n"
-              "}"
-          )
+          path.write_text(prefix + replacement)
 
-          updated = content[:start] + replacement + content[end:]
-          path.write_text(updated, encoding="utf-8")
           print("Patched GuiWindowServerMain().")
           PY
 
-          if grep -nE '\b(TRAPD|CTrapCleanup|TTrap)\b' \
+          if grep -nE 'TRAPD|CTrapCleanup|TTrap' \
             "$PROJECT/src/window_server.cc"; then
             echo "ERROR: Unsupported trap implementation remains."
             exit 1
@@ -218,266 +219,12 @@ jobs:
 
           echo "TRAPD removal verified."
 
-      - name: Patch Symbian memcmp compatibility
-        shell: bash
-        run: |
-          set -e
-
-          python3 - "$PROJECT" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          project_dir = pathlib.Path(sys.argv[1])
-          src_dir = project_dir / "src"
-
-          helper = (
-              "#ifndef SYMBIAN_MEMCMP_HELPER_DEFINED\n"
-              "#define SYMBIAN_MEMCMP_HELPER_DEFINED\n"
-              "static inline int symbian_memcmp("
-              "const void* aLeft, const void* aRight, __SIZE_TYPE__ aLen) {\n"
-              "    const unsigned char* l = static_cast<const unsigned char*>(aLeft);\n"
-              "    const unsigned char* r = static_cast<const unsigned char*>(aRight);\n"
-              "    for (__SIZE_TYPE__ i = 0; i < aLen; ++i) {\n"
-              "        if (l[i] != r[i]) {\n"
-              "            return (l[i] < r[i]) ? -1 : 1;\n"
-              "        }\n"
-              "    }\n"
-              "    return 0;\n"
-              "}\n"
-              "#endif\n\n"
-          )
-
-          targets = [project_dir / "app.cc"] + sorted(src_dir.glob("*.h")) + sorted(src_dir.glob("*.cc"))
-          for file_path in targets:
-              if not file_path.is_file():
-                  continue
-              content = file_path.read_text(encoding="utf-8")
-              updated, count = re.subn(r"\bmemcmp\s*\(", "symbian_memcmp(", content)
-              if count > 0:
-                  if "SYMBIAN_MEMCMP_HELPER_DEFINED" not in updated:
-                      updated = helper + updated
-                  file_path.write_text(updated, encoding="utf-8")
-                  print(f"Patched {count} memcmp call(s) in {file_path.name}.")
-          PY
-
-          if grep -rnE '\bmemcmp\s*\(' "$PROJECT/app.cc" "$PROJECT/src"; then
-            echo "ERROR: Unpatched memcmp() remains."
-            exit 1
-          fi
-
-          echo "Symbian memcmp compatibility verified."
-
-      - name: Move large static BSS arrays to heap within 1 MiB E32 limit
-        shell: bash
-        run: |
-          set -e
-
-          python3 - "$PROJECT" <<'PY'
-          import ast
-          import operator
-          import pathlib
-          import re
-          import sys
-
-          project_dir = pathlib.Path(sys.argv[1])
-          src_dir = project_dir / "src"
-
-          all_files = [project_dir / "app.cc"] + sorted(src_dir.glob("*.h")) + sorted(src_dir.glob("*.cc"))
-          header_files = sorted(src_dir.glob("*.h"))
-          cc_files = sorted(src_dir.glob("*.cc"))
-
-          all_text = "\n".join(f.read_text(encoding="utf-8") for f in all_files if f.is_file())
-          header_text = "\n".join(f.read_text(encoding="utf-8") for f in header_files if f.is_file())
-
-          const_map = {}
-          for m in re.finditer(r"\b(?:constexpr|const)\s+(?:unsigned\s+|signed\s+)?(?:int|long|size_t|uint\d+_t|int\d+_t)\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", all_text):
-              const_map[m.group(1)] = m.group(2).strip()
-          for m in re.finditer(r"(?m)^\s*#define\s+([A-Za-z_]\w*)\s+([^\r\n/]+)", all_text):
-              const_map.setdefault(m.group(1), m.group(2).strip())
-
-          OPS = {
-              ast.Add: operator.add,
-              ast.Sub: operator.sub,
-              ast.Mult: operator.mul,
-              ast.FloorDiv: operator.floordiv,
-              ast.Div: operator.floordiv,
-              ast.LShift: operator.lshift,
-              ast.RShift: operator.rshift,
-              ast.BitOr: operator.or_,
-              ast.BitAnd: operator.and_,
-          }
-
-          def eval_const(expr, seen=None):
-              if seen is None:
-                  seen = set()
-              cleaned = re.sub(r"\b(\d+|0x[0-9a-fA-F]+)[uUlL]+\b", r"\1", expr.strip())
-              def _eval(node):
-                  if isinstance(node, ast.Expression):
-                      return _eval(node.body)
-                  if isinstance(node, ast.Constant) and isinstance(node.value, int):
-                      return int(node.value)
-                  if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd):
-                      return +_eval(node.operand)
-                  if isinstance(node, ast.BinOp) and type(node.op) in OPS:
-                      return OPS[type(node.op)](_eval(node.left), _eval(node.right))
-                  if isinstance(node, ast.Name):
-                      name = node.id
-                      if name in seen or name not in const_map:
-                          raise ValueError(name)
-                      return eval_const(const_map[name], seen | {name})
-                  raise ValueError(ast.dump(node))
-              return _eval(ast.parse(cleaned, mode="eval"))
-
-          def elem_size_guess(type_str):
-              t = " ".join(type_str.split())
-              if any(k in t for k in ("uint64_t", "int64_t", "double", "TUint64", "TInt64")):
-                  return 8
-              if any(k in t for k in ("uint32_t", "int32_t", "float", "TUint32", "TInt32", "unsigned int", "int")):
-                  return 4
-              if any(k in t for k in ("uint16_t", "int16_t", "short", "TUint16", "TInt16")):
-                  return 2
-              return 1
-
-          def strip_comments_and_strings_keep_len(code):
-              pattern = re.compile(
-                  r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n]){1,4}\'',
-                  re.DOTALL,
-              )
-              def repl(m):
-                  s = m.group(0)
-                  if s.startswith('"'):
-                      return '"' + (' ' * (len(s) - 2)) + '"'
-                  if s.startswith("'"):
-                      return "'" + (' ' * (len(s) - 2)) + "'"
-                  return re.sub(r"[^\n]", " ", s)
-              out = pattern.sub(repl, code)
-              assert len(out) == len(code), "Sanitized text length mismatch"
-              return out
-
-          decl_1d = re.compile(
-              r"(?m)^([ \t]*)(static[ \t]+)?([A-Za-z_][\w: \t\*]*?)[ \t]+([A-Za-z_]\w*)[ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\](?:[ \t]*=[ \t]*\{[ \t]*0?[ \t]*\})?[ \t]*;"
-          )
-          decl_2d = re.compile(
-              r"(?m)^([ \t]*)(static[ \t]+)?([A-Za-z_][\w: \t\*]*?)[ \t]+([A-Za-z_]\w*)[ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\][ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\](?:[ \t]*=[ \t]*\{[ \t]*0?[ \t]*\})?[ \t]*;"
-          )
-
-          candidates = []
-          for cc in cc_files:
-              raw = cc.read_text(encoding="utf-8")
-              sanitized = strip_comments_and_strings_keep_len(raw)
-
-              depth = 0
-              ns_pending = False
-              line_depth = {}
-              for lineno, line in enumerate(sanitized.splitlines(), 1):
-                  line_depth[lineno] = depth
-                  if re.search(r"\bnamespace\b", line):
-                      ns_pending = True
-                  for ch in line:
-                      if ch == "{":
-                          if ns_pending:
-                              ns_pending = False
-                          else:
-                              depth += 1
-                      elif ch == "}":
-                          if depth > 0:
-                              depth -= 1
-
-              for dims, regex in ((2, decl_2d), (1, decl_1d)):
-                  for m in regex.finditer(sanitized):
-                      lineno = sanitized.count("\n", 0, m.start()) + 1
-                      if line_depth.get(lineno, 1) != 0:
-                          continue
-                      is_static = bool(m.group(2))
-                      base_type = " ".join(m.group(3).split())
-                      name = m.group(4)
-
-                      if any(bad in base_type.split() for bad in ("const", "constexpr", "extern", "typedef", "return", "friend", "struct", "class", "enum")):
-                          continue
-                      if not is_static and re.search(rf"\b{re.escape(name)}\b", header_text):
-                          continue
-                      if re.search(rf"(?:\.|->)\s*{re.escape(name)}\b", all_text):
-                          continue
-                      if re.search(rf"\b(?:std::(?:size|begin|end)|ARRAY_SIZE)\s*\(\s*{re.escape(name)}\s*\)", all_text):
-                          continue
-
-                      try:
-                          if dims == 1:
-                              d1 = m.group(5).strip()
-                              count = eval_const(d1)
-                              dims_tuple = (d1,)
-                          else:
-                              d1, d2 = m.group(5).strip(), m.group(6).strip()
-                              count = eval_const(d1) * eval_const(d2)
-                              dims_tuple = (d1, d2)
-                      except Exception:
-                          continue
-
-                      est_bytes = count * elem_size_guess(base_type)
-                      if est_bytes >= 16384:
-                          candidates.append((est_bytes, cc, m.start(), m.end(), m.group(1), is_static, base_type, name, dims_tuple))
-
-          candidates.sort(key=lambda item: item[0], reverse=True)
-
-          selected_by_file = {}
-          freed_bytes = 0
-          for item in candidates:
-              est_bytes, cc, start, end, indent, is_static, base_type, name, dims_tuple = item
-              selected_by_file.setdefault(cc, []).append(item)
-              freed_bytes += est_bytes
-              print(f"Heap-allocating {cc.name}:{name} (~{est_bytes // 1024} KiB)")
-              if freed_bytes >= 1024 * 1024:
-                  break
-
-          for cc, items in selected_by_file.items():
-              text = cc.read_text(encoding="utf-8")
-              for est_bytes, _, start, end, indent, is_static, base_type, name, dims_tuple in sorted(items, key=lambda x: x[2], reverse=True):
-                  original_stmt = text[start:end]
-                  assert "\n" not in original_stmt and original_stmt.endswith(";"), f"Unexpected match span: {original_stmt!r}"
-                  if len(dims_tuple) == 1:
-                      d1 = dims_tuple[0]
-                      sizeof_expr = f"(({d1}) * sizeof({base_type}))"
-                      replacement = (
-                          f"{indent}static {base_type}* ngba_heap_{name}() {{\n"
-                          f"{indent}    static {base_type}* p = new {base_type}[{d1}]();\n"
-                          f"{indent}    return p;\n"
-                          f"{indent}}}\n"
-                          f"{indent}#define {name} (ngba_heap_{name}())"
-                      )
-                  else:
-                      d1, d2 = dims_tuple
-                      row_type = f"ngba_row_{name}_t"
-                      sizeof_expr = f"(({d1}) * sizeof({row_type}))"
-                      replacement = (
-                          f"{indent}typedef {base_type} {row_type}[{d2}];\n"
-                          f"{indent}static {row_type}* ngba_heap_{name}() {{\n"
-                          f"{indent}    static {row_type}* p = new {row_type}[{d1}]();\n"
-                          f"{indent}    return p;\n"
-                          f"{indent}}}\n"
-                          f"{indent}#define {name} (ngba_heap_{name}())"
-                      )
-
-                  text = text[:start] + replacement + text[end:]
-                  text = re.sub(rf"\bsizeof\s*\(\s*{re.escape(name)}\s*\)", sizeof_expr, text)
-                  text = re.sub(rf"\bsizeof\s+{re.escape(name)}\b", sizeof_expr, text)
-
-              cc.write_text(text, encoding="utf-8")
-
-          print(f"Total static BSS moved to heap: ~{freed_bytes // 1024} KiB.")
-          PY
-
       - name: Configure CMake
         shell: bash
         run: |
           set -e
 
-          EXTRA_SOURCES=""
-          if [ -s "$PROJECT/src/rom_browser.cc" ] && grep -rq 'rom_browser\.h' "$PROJECT/app.cc" "$PROJECT/src"; then
-            EXTRA_SOURCES="    src/rom_browser.cc"
-          fi
-
-          cat > "$PROJECT/CMakeLists.txt" <<CMAKE
+          cat > "$PROJECT/CMakeLists.txt" <<'CMAKE'
           cmake_minimum_required(VERSION 3.28)
 
           project(ngba_native_gui LANGUAGES CXX ASM)
@@ -486,22 +233,13 @@ jobs:
 
           symbian_add_executable(
               ngba_native_gui
-              app.cc
               src/window_server.cc
               src/rom_loader.cc
-          ${EXTRA_SOURCES}
               src/arm7tdmi.cc
               src/gba_memory.cc
               src/gba_ppu.cc
               src/gba_screen_view.cc
               src/cpu_selftest.cc
-          )
-
-          target_include_directories(
-              ngba_native_gui
-              PRIVATE
-              "\${CMAKE_CURRENT_SOURCE_DIR}"
-              "\${CMAKE_CURRENT_SOURCE_DIR}/src"
           )
 
           target_link_libraries(
@@ -521,12 +259,6 @@ jobs:
               -O2
               -fno-strict-aliasing
           )
-
-          target_link_options(
-              ngba_native_gui
-              PRIVATE
-              -znorelro
-          )
           CMAKE
 
           cat "$PROJECT/CMakeLists.txt"
@@ -536,96 +268,33 @@ jobs:
         run: |
           set -e
 
-          echo "=== Default symbian.toml from symbian init ==="
-          cat "$PROJECT/symbian.toml"
+          cp symbian.toml "$PROJECT/symbian.toml"
 
-          python3 - "$PROJECT/symbian.toml" "symbian.toml" <<'PY'
-          import json
+          python - "$PROJECT/symbian.toml" \
+            "${{ matrix.architecture }}" <<'PY'
           import pathlib
           import re
           import sys
-          import tomllib
 
-          target_path = pathlib.Path(sys.argv[1])
-          repo_path = pathlib.Path(sys.argv[2])
+          path = pathlib.Path(sys.argv[1])
+          architecture = sys.argv[2]
 
-          target_text = target_path.read_text(encoding="utf-8")
-          target_data = tomllib.loads(target_text)
-          repo_data = tomllib.loads(repo_path.read_text(encoding="utf-8"))
+          content = path.read_text()
 
-          flat = {}
-          for k, v in repo_data.items():
-              if isinstance(v, dict):
-                  flat.update(v)
-              else:
-                  flat[k] = v
+          content, count = re.subn(
+              r'(?m)^(\s*architecture\s*=\s*)"[^"]+"\s*$',
+              lambda m: m.group(1) + '"' + architecture + '"',
+              content,
+              count=1
+          )
 
-          def to_toml_literal(val):
-              if isinstance(val, bool):
-                  return "true" if val else "false"
-              if isinstance(val, int):
-                  return str(val)
-              if isinstance(val, (str, list)):
-                  return json.dumps(val)
-              raise TypeError(f"Unsupported TOML value: {val!r}")
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: Architecture setting not found."
+              )
 
-          def set_key_in_section(text, section, key, literal):
-              lines = text.splitlines(keepends=True)
-              sec_header = f"[{section}]"
-              sec_start = None
-              sec_end = len(lines)
-
-              for idx, line in enumerate(lines):
-                  stripped = line.strip()
-                  if stripped.startswith("[") and stripped.endswith("]"):
-                      if stripped == sec_header:
-                          sec_start = idx
-                      elif sec_start is not None:
-                          sec_end = idx
-                          break
-
-              new_line = f"{key} = {literal}\n"
-
-              if sec_start is None:
-                  if lines and not lines[-1].endswith("\n"):
-                      lines[-1] += "\n"
-                  lines.append(f"\n{sec_header}\n")
-                  lines.append(new_line)
-                  return "".join(lines)
-
-              key_re = re.compile(rf"^\s*{re.escape(key)}\s*=")
-              for idx in range(sec_start + 1, sec_end):
-                  if key_re.match(lines[idx]):
-                      lines[idx] = new_line
-                      return "".join(lines)
-
-              insert_idx = sec_end
-              while insert_idx > sec_start + 1 and lines[insert_idx - 1].strip() == "":
-                  insert_idx -= 1
-              lines.insert(insert_idx, new_line)
-              return "".join(lines)
-
-          # Biarkan [application] sepenuhnya sesuai bawaan symbian init (tanpa menambah field baru)
-          for key in ("vendor", "version"):
-              if key in flat:
-                  for sec_name, sec_dict in target_data.items():
-                      if sec_name != "application" and isinstance(sec_dict, dict) and key in sec_dict:
-                          target_text = set_key_in_section(target_text, sec_name, key, to_toml_literal(flat[key]))
-                          break
-
-          # Atur kapasitas stack dan heap pada bagian [build]
-          mem_defaults = {
-              "stack_size": flat.get("stack_size", 131072),
-              "heap_min": flat.get("heap_min", 1048576),
-              "heap_max": flat.get("heap_max", 67108864),
-          }
-          for key, val in mem_defaults.items():
-              target_text = set_key_in_section(target_text, "build", key, to_toml_literal(val))
-
-          target_path.write_text(target_text, encoding="utf-8")
-
-          print("=== Final merged symbian.toml ===")
-          print(target_path.read_text(encoding="utf-8"))
+          path.write_text(content)
+          print(path.read_text())
           PY
 
       - name: Verify sources
@@ -660,26 +329,33 @@ jobs:
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
           grep -q 'NgbaPpuRunFrame' "$PROJECT/src/gba_ppu.cc"
           grep -q 'NgbaPpuGetFrameBufferRgb555' "$PROJECT/src/gba_ppu.cc"
-          grep -q 'NgbaScreenViewInitialize' "$PROJECT/src/gba_screen_view.cc"
-          grep -q 'NgbaScreenViewDraw' "$PROJECT/src/gba_screen_view.cc"
-          grep -q 'LoadLanguageMode' "$PROJECT/src/window_server.cc"
-          grep -q 'SaveLanguageMode' "$PROJECT/src/window_server.cc"
-          grep -q 'NgbaLoadRom' "$PROJECT/src/window_server.cc"
-          grep -q 'NgbaReleaseRom' "$PROJECT/src/window_server.cc"
+
+          grep -q 'NgbaScreenViewInitialize' \
+            "$PROJECT/src/gba_screen_view.cc"
+
+          grep -q 'NgbaScreenViewDraw' \
+            "$PROJECT/src/gba_screen_view.cc"
+
+          grep -q 'LoadLanguageMode' \
+            "$PROJECT/src/window_server.cc"
+
+          grep -q 'SaveLanguageMode' \
+            "$PROJECT/src/window_server.cc"
+
+          grep -q 'NgbaLoadRom' \
+            "$PROJECT/src/window_server.cc"
+
+          grep -q 'NgbaReleaseRom' \
+            "$PROJECT/src/window_server.cc"
 
           if [ -f "$PROJECT/src/app.cc" ]; then
             echo "ERROR: Duplicate app.cc."
             exit 1
           fi
 
-          if grep -nE '\b(TRAPD|CTrapCleanup|TTrap)\b' \
+          if grep -nE 'TRAPD|CTrapCleanup|TTrap' \
             "$PROJECT/src/window_server.cc"; then
             echo "ERROR: Unsupported trap symbols detected."
-            exit 1
-          fi
-
-          if grep -rnE '\bmemcmp\s*\(' "$PROJECT/app.cc" "$PROJECT/src"; then
-            echo "ERROR: Unsupported memcmp() symbol detected."
             exit 1
           fi
 
@@ -697,29 +373,18 @@ jobs:
         run: |
           set -e
 
-          if ! symbian app build --project "$PROJECT"; then
-            echo "ERROR: symbian app build failed. Inspecting ELF segments and largest symbols:"
-            ELF="$(find "$PROJECT/.symbian" -maxdepth 7 -type f \( -name '*.elf' -o -name 'ngba_native_gui' \) | head -n 1)"
-            if [ -n "$ELF" ]; then
-              readelf -l "$ELF" || true
-              nm --size-sort --reverse-sort "$ELF" | head -n 30 || true
-            fi
-            exit 1
-          fi
+          symbian app build --project "$PROJECT"
 
           EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
-          if [ ! -s "$EXE" ]; then
-            EXE="$(find "$PROJECT/.symbian/build" -maxdepth 4 -type f -name '*.exe' | head -n 1)"
-          fi
 
-          if [ -z "$EXE" ] || [ ! -s "$EXE" ]; then
+          if [ ! -s "$EXE" ]; then
             echo "ERROR: Executable not generated."
-            find "$PROJECT/.symbian" -maxdepth 7 -type f || true
+            find "$PROJECT/.symbian" \
+              -maxdepth 7 -type f || true
             exit 1
           fi
 
-          echo "BUILT_EXE=$EXE" >> "$GITHUB_ENV"
-          echo "Executable generated: $EXE"
+          echo "Executable generated:"
           ls -lh "$EXE"
 
       - name: Inspect E32 executable
@@ -727,7 +392,9 @@ jobs:
         run: |
           set -e
 
-          symbian inspect --format e32 "$BUILT_EXE" \
+          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
+
+          symbian inspect --format e32 "$EXE" \
             | tee "$RUNNER_TEMP/ngba-e32-inspection.txt"
 
       - name: Package SIS
@@ -735,27 +402,25 @@ jobs:
         run: |
           set -e
 
+          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
           OUT="$PROJECT/.symbian/package"
+
           mkdir -p "$OUT"
 
           symbian package \
             --project "$PROJECT" \
-            --artifact "$BUILT_EXE" \
+            --artifact "$EXE" \
             --output "$OUT"
 
           SIS="$OUT/ngba_native_gui.sis"
-          if [ ! -s "$SIS" ]; then
-            SIS="$(find "$OUT" -maxdepth 3 -type f -name '*.sis' | head -n 1)"
-          fi
 
-          if [ -z "$SIS" ] || [ ! -s "$SIS" ]; then
+          if [ ! -s "$SIS" ]; then
             echo "ERROR: SIS not generated."
-            find "$PROJECT/.symbian" -maxdepth 7 -type f || true
+            find "$PROJECT/.symbian" \
+              -maxdepth 7 -type f || true
             exit 1
           fi
 
-          echo "BUILT_SIS=$SIS" >> "$GITHUB_ENV"
-          echo "SIS generated: $SIS"
           ls -lh "$SIS"
 
       - name: Inspect SIS
@@ -763,7 +428,9 @@ jobs:
         run: |
           set -e
 
-          symbian inspect --format sis "$BUILT_SIS" \
+          SIS="$PROJECT/.symbian/package/ngba_native_gui.sis"
+
+          symbian inspect --format sis "$SIS" \
             | tee "$RUNNER_TEMP/ngba-sis-inspection.txt"
 
       - name: Upload N-GBA Nokia E6 artifact
