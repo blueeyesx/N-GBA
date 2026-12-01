@@ -1,14 +1,10 @@
-[project]
 name = "ngba_native_gui"
+type = "app"
 uid3 = "0xE14E4742"
+architecture = "armv6"
 version = "0.1.0"
 vendor = "Stellar Dragon"
-
-[build]
-architecture = "armv6"
+capabilities = ["ReadUserData", "WriteUserData"]
 stack_size = 131072
 heap_min = 1048576
 heap_max = 67108864
-
-[package]
-capabilities = ["ReadUserData", "WriteUserData"]
