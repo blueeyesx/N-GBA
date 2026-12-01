@@ -7,8 +7,6 @@
 
 namespace
 {
-    volatile TInt gAudioStopRequested = 0;
-
     class CNgbaAudioOutput : public CBase,
                              public MMdaAudioOutputStreamCallback
     {
@@ -20,23 +18,11 @@ namespace
 
         ~CNgbaAudioOutput()
         {
-            if (iPoll != NULL)
-            {
-                iPoll->Cancel();
-                delete iPoll;
-            }
             delete iStream;
         }
 
         void StartL()
         {
-            iPoll = CPeriodic::NewL(CActive::EPriorityLow);
-            iPoll->Start(
-                TTimeIntervalMicroSeconds32(100000),
-                TTimeIntervalMicroSeconds32(100000),
-                TCallBack(PollStopRequest, this)
-            );
-
             iStream = CMdaAudioOutputStream::NewL(*this);
             User::LeaveIfError(iStream->KeepOpenAtEnd());
 
@@ -48,87 +34,106 @@ namespace
             iStream->Open(&iSettings);
         }
 
+        void StopAndWait()
+        {
+            iStopRequested = ETrue;
+
+            if (iOpened && !iFinished) {
+                RequestStreamStop();
+            }
+
+            // Dispatch ready callbacks on the GUI thread. Never stop the
+            // application's shared active scheduler from an audio callback.
+            while (!iFinished) {
+                User::WaitForAnyRequest();
+
+                TInt schedulerError = KErrNone;
+                while (CActiveScheduler::RunIfReady(
+                    schedulerError,
+                    CActive::EPriorityIdle
+                )) {
+                }
+
+                if (schedulerError != KErrNone) {
+                    iError = schedulerError;
+                    iFinished = ETrue;
+                }
+            }
+        }
+
+        TBool Finished() const
+        {
+            return iFinished;
+        }
+
         void MaoscOpenComplete(TInt aError)
         {
-            if (aError != KErrNone)
-            {
+            if (aError != KErrNone) {
                 iError = aError;
-                CActiveScheduler::Stop();
+                iFinished = ETrue;
                 return;
             }
 
             iOpened = ETrue;
             iStream->SetVolume(iStream->MaxVolume() / 2);
-            WriteNextBuffer();
+
+            if (iStopRequested) {
+                RequestStreamStop();
+            }
+            else {
+                WriteNextBuffer();
+            }
         }
 
         void MaoscBufferCopied(TInt aError, const TDesC8&)
         {
-            if (aError != KErrNone)
-            {
+            if (aError != KErrNone) {
                 iError = aError;
-                CActiveScheduler::Stop();
+                iFinished = ETrue;
                 return;
             }
 
-            if (gAudioStopRequested)
-            {
+            if (iStopRequested) {
                 RequestStreamStop();
-                return;
             }
-
-            WriteNextBuffer();
+            else {
+                WriteNextBuffer();
+            }
         }
 
         void MaoscPlayComplete(TInt aError)
         {
-            if (aError != KErrNone && aError != KErrUnderflow)
+            if (aError != KErrNone && aError != KErrUnderflow) {
                 iError = aError;
-            CActiveScheduler::Stop();
-        }
+            }
 
-        TInt Error() const
-        {
-            return iError;
+            iFinished = ETrue;
         }
 
     private:
         CNgbaAudioOutput()
             : iStream(NULL),
-              iPoll(NULL),
               iOpened(EFalse),
+              iStopRequested(EFalse),
               iStopSent(EFalse),
+              iFinished(EFalse),
               iError(KErrNone)
         {
             iBuffer.Zero();
         }
 
-        static TInt PollStopRequest(TAny* aSelf)
-        {
-            CNgbaAudioOutput* self =
-                static_cast<CNgbaAudioOutput*>(aSelf);
-
-            if (gAudioStopRequested && !self->iStopSent)
-            {
-                if (self->iOpened)
-                    self->RequestStreamStop();
-                else
-                    CActiveScheduler::Stop();
-            }
-
-            return 1;
-        }
-
         void RequestStreamStop()
         {
-            if (iStopSent)
+            if (iStopSent || iFinished) {
                 return;
+            }
 
             iStopSent = ETrue;
-            if (iStream == NULL ||
-                iStream->RequestStop() != KErrNone)
-            {
-                CActiveScheduler::Stop();
+            const TInt error = iStream->RequestStop();
+
+            if (error != KErrNone) {
+                iError = error;
+                iFinished = ETrue;
             }
         }
 
@@ -137,12 +142,13 @@ namespace
             TInt16 pcm[2048];
             const TInt frames = NgbaAudioReadPcm(pcm, 1024);
 
-            for (TInt i = frames * 2; i < 2048; ++i)
+            for (TInt i = frames * 2; i < 2048; ++i) {
                 pcm[i] = 0;
+            }
 
             iBuffer.Zero();
-            for (TInt i = 0; i < 2048; ++i)
-            {
+
+            for (TInt i = 0; i < 2048; ++i) {
                 const TUint16 value =
                     static_cast<TUint16>(pcm[i]);
 
@@ -151,45 +157,58 @@ namespace
             }
 
             TRAPD(error, iStream->WriteL(iBuffer));
-            if (error != KErrNone)
-            {
+
+            if (error != KErrNone) {
                 iError = error;
-                CActiveScheduler::Stop();
+                RequestStreamStop();
             }
         }
 
     private:
         CMdaAudioOutputStream* iStream;
-        CPeriodic* iPoll;
         TMdaAudioDataSettings iSettings;
         TBuf8<4096> iBuffer;
         TBool iOpened;
+        TBool iStopRequested;
         TBool iStopSent;
+        TBool iFinished;
         TInt iError;
     };
+
+    CNgbaAudioOutput* gAudioOutput = NULL;
 }
 
-TInt NgbaAudioOutputThread()
+TInt NgbaAudioOutputStart()
 {
-    CActiveScheduler* scheduler = new CActiveScheduler;
-    if (scheduler == NULL)
-        return KErrNoMemory;
+    if (gAudioOutput != NULL) {
+        if (!gAudioOutput->Finished()) {
+            return KErrNone;
+        }
 
-    CActiveScheduler::Install(scheduler);
+        delete gAudioOutput;
+        gAudioOutput = NULL;
+    }
 
-    CNgbaAudioOutput* output = NULL;
-    TRAPD(error, output = CNgbaAudioOutput::NewL());
+    TRAPD(error,
+        gAudioOutput = CNgbaAudioOutput::NewL();
+        gAudioOutput->StartL();
+    );
 
-    if (error == KErrNone)
-        TRAP(error, output->StartL(); CActiveScheduler::Start());
+    if (error != KErrNone) {
+        delete gAudioOutput;
+        gAudioOutput = NULL;
+    }
 
-    delete output;
-    CActiveScheduler::Install(NULL);
-    delete scheduler;
     return error;
 }
 
-void NgbaAudioOutputRequestStop()
+void NgbaAudioOutputShutdown()
 {
-    gAudioStopRequested = 1;
+    if (gAudioOutput == NULL) {
+        return;
+    }
+
+    gAudioOutput->StopAndWait();
+    delete gAudioOutput;
+    gAudioOutput = NULL;
 }
