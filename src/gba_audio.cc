@@ -9,7 +9,7 @@ namespace
     const TInt KRingFrames = 4096;
     const TInt KRingMask = KRingFrames - 1;
     const TUint32 KAudioStart = 0x04000060u;
-    const TUint32 KAudioEnd = 0x040000A7u;
+    const TUint32 KAudioEnd = 0x0400009Fu;
 
     struct TChannel
     {
@@ -285,14 +285,18 @@ void NgbaAudioTickCycles(TInt aCycles)
                 {
                     const TInt envOffset = i == 0 ? 2 : (i == 1 ? 10 : 26);
                     const TUint8 env = gRegs[envOffset];
-                    const TInt period = env & 7;
-                    if (period != 0)
+                    const TInt period = (env & 7) == 0 ? 8 : (env & 7);
+                    if (c.envelopeTimer > 0)
+                        --c.envelopeTimer;
+                    if (c.envelopeTimer == 0)
                     {
+                        c.envelopeTimer = period;
                         if (env & 8)
                         {
                             if (c.envelopeVolume < 15) ++c.envelopeVolume;
                         }
-                        else if (c.envelopeVolume > 0) --c.envelopeVolume;
+                        else if (c.envelopeVolume > 0)
+                            --c.envelopeVolume;
                     }
                 }
             }
