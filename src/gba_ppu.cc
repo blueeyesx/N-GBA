@@ -81,6 +81,8 @@ namespace
     TNgbaPpuEventCallback gVBlankCallback = NULL;
     TNgbaPpuEventCallback gHBlankCallback = NULL;
     TBool gRenderEnabled = ETrue;
+    TUint32 gCpuPerfTicks = 0;
+    TUint32 gPpuPerfTicks = 0;
 
     // Tabel ukuran sprite [shape][size] -> lebar & tinggi dalam piksel.
     const TInt KObjWidthTable[3][4] =
@@ -128,6 +130,7 @@ namespace
 
 TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
 {
+    const TUint32 perfStart = static_cast<TUint32>(User::FastCounter());
     const TUint32 startCycles = aCpu.cycles;
 
     while (static_cast<TInt>(aCpu.cycles - startCycles) < aTargetCycles)
@@ -155,6 +158,7 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
             const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
             NgbaMemoryTickTimers(elapsed);
             NgbaAudioTickCycles(elapsed);
+            gCpuPerfTicks += static_cast<TUint32>(User::FastCounter()) - perfStart;
             return status;
         }
     }
@@ -162,6 +166,7 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
     const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
     NgbaMemoryTickTimers(elapsed);
     NgbaAudioTickCycles(elapsed);
+    gCpuPerfTicks += static_cast<TUint32>(User::FastCounter()) - perfStart;
 
     return ENgbaCpuOk;
 }
@@ -1227,6 +1232,8 @@ void NgbaPpuRenderLine(TInt aLine)
 
 TInt NgbaPpuRunFrame(TNgbaCpuState& aCpu)
 {
+    gCpuPerfTicks = 0;
+    gPpuPerfTicks = 0;
     gPpu.internalX[0] = gPpu.bgAffX[0];
     gPpu.internalY[0] = gPpu.bgAffY[0];
     gPpu.internalX[1] = gPpu.bgAffX[1];
@@ -1263,8 +1270,11 @@ TInt NgbaPpuRunFrame(TNgbaCpuState& aCpu)
 
         if (line < KVisibleLines)
         {
-            if (gRenderEnabled)
+            if (gRenderEnabled) {
+                const TUint32 renderStart = static_cast<TUint32>(User::FastCounter());
                 RenderScanlineInternal(line);
+                gPpuPerfTicks += static_cast<TUint32>(User::FastCounter()) - renderStart;
+            }
 
             gPpu.internalX[0] += gPpu.bgPb[0];
             gPpu.internalY[0] += gPpu.bgPd[0];
@@ -1304,6 +1314,12 @@ const TUint16* NgbaPpuGetFrameBufferRgb555()
 void NgbaPpuSetRenderEnabled(TBool aEnabled)
 {
     gRenderEnabled = aEnabled;
+}
+
+void NgbaPpuGetPerformanceTicks(TUint32& aCpuTicks, TUint32& aPpuTicks)
+{
+    aCpuTicks = gCpuPerfTicks;
+    aPpuTicks = gPpuPerfTicks;
 }
 
 TUint16 NgbaPpuGetDispCnt()
