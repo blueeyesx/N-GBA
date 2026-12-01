@@ -171,9 +171,20 @@ namespace
 
 TInt NgbaAudioOutputThread()
 {
-    CActiveScheduler* scheduler = new CActiveScheduler;
-    if (scheduler == NULL)
+    // Every Symbian thread that uses TRAP/Leave must own a trap cleanup
+    // object. The GUI thread has its own; it is not shared with this worker.
+    CTrapCleanup* cleanup = CTrapCleanup::New();
+    if (cleanup == NULL)
         return KErrNoMemory;
+
+    // This worker is single-use for the lifetime of the application.
+    gAudioStopRequested = 0;
+
+    CActiveScheduler* scheduler = new CActiveScheduler;
+    if (scheduler == NULL) {
+        delete cleanup;
+        return KErrNoMemory;
+    }
 
     CActiveScheduler::Install(scheduler);
 
@@ -186,6 +197,7 @@ TInt NgbaAudioOutputThread()
     delete output;
     CActiveScheduler::Install(NULL);
     delete scheduler;
+    delete cleanup;
     return error;
 }
 
