@@ -3,8 +3,8 @@
 
 #include <e32std.h>
 
-// Runs the Symbian MDA audio stream on its own active-scheduler thread.
-TInt NgbaAudioOutputThread();
-void NgbaAudioOutputRequestStop();
+// Start and stop MDA audio on the GUI thread's installed active scheduler.
+TInt NgbaAudioOutputStart();
+void NgbaAudioOutputShutdown();
 
 #endif
