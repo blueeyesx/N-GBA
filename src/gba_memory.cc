@@ -12,6 +12,48 @@ TUint8 gNgbaIo[0x400];
 
 namespace
 {
+    // Diagnostic log khusus jalur inisialisasi ROM.
+    void MemoryDiag(const TDesC& aMessage)
+    {
+        RFs fs;
+        if (fs.Connect() != KErrNone)
+            return;
+
+        _LIT(KMemoryLogFolder, "E:\\GBA\\");
+        _LIT(KMemoryLogFile, "E:\\GBA\\ngba.log");
+
+        TInt error = fs.MkDirAll(KMemoryLogFolder);
+        if (error != KErrNone && error != KErrAlreadyExists)
+        {
+            fs.Close();
+            return;
+        }
+
+        RFile file;
+        error = file.Open(fs, KMemoryLogFile, EFileWrite | EFileShareAny);
+        if (error == KErrNotFound || error == KErrPathNotFound)
+            error = file.Create(fs, KMemoryLogFile, EFileWrite | EFileShareAny);
+
+        if (error == KErrNone)
+        {
+            TInt position = 0;
+            if (file.Seek(ESeekEnd, position) == KErrNone)
+            {
+                TBuf8<192> line;
+                line.Append(_L8("N-GBA | MEM: "));
+                for (TInt i = 0; i < aMessage.Length() && line.Length() < 180; ++i)
+                {
+                    const TUint16 ch = aMessage[i];
+                    line.Append(ch <= 255 ? static_cast<TUint8>(ch) : static_cast<TUint8>('?'));
+                }
+                line.Append(_L8("\\r\\n"));
+                file.Write(line);
+            }
+            file.Close();
+        }
+        fs.Close();
+    }
+
     const TInt KEwramSize = 0x40000;
     const TInt KIwramSize = 0x8000;
     const TInt KIoSize = 0x400;
@@ -504,6 +546,7 @@ namespace
 
     void DetectSaveType()
     {
+        MemoryDiag(_L("DETECT SAVE TYPE START"));
         gSaveType = ESaveSram;
 
         TInt carry = 0;
@@ -535,6 +578,7 @@ namespace
                     MatchTag(t, "FLASH1M_V", 9))
                 {
                     gSaveType = ESaveFlash128;
+                    MemoryDiag(_L("DETECT SAVE TYPE FOUND FLASH128"));
                     return;
                 }
 
@@ -542,6 +586,7 @@ namespace
                     MatchTag(t, "FLASH512_V", 10))
                 {
                     gSaveType = ESaveFlash64;
+                    MemoryDiag(_L("DETECT SAVE TYPE FOUND FLASH64"));
                     return;
                 }
 
@@ -556,6 +601,7 @@ namespace
                     MatchTag(t, "EEPROM_V", 8))
                 {
                     gSaveType = ESaveEeprom;
+                    MemoryDiag(_L("DETECT SAVE TYPE FOUND EEPROM"));
                     return;
                 }
 
@@ -571,6 +617,7 @@ namespace
         }
 
         (void)sawSram;
+        MemoryDiag(_L("DETECT SAVE TYPE COMPLETE DEFAULT SRAM"));
     }
 
     void BuildSavePath(const TDesC& aRomPath)
@@ -1111,14 +1158,24 @@ TInt NgbaMemoryInitFile(
         aRomSize > 32 * 1024 * 1024)
         return KErrArgument;
 
+    MemoryDiag(_L("INIT FILE: SHUTDOWN START"));
     NgbaMemoryShutdown();
+    MemoryDiag(_L("INIT FILE: SHUTDOWN OK"));
 
     ClearMemory();
+    MemoryDiag(_L("INIT FILE: CLEAR MEMORY OK"));
 
     TInt error = gRomFs.Connect();
 
     if (error != KErrNone)
+    {
+        TBuf<64> msg;
+        msg.Copy(_L("INIT FILE: FS CONNECT ERROR "));
+        msg.AppendNum(error);
+        MemoryDiag(msg);
         return error;
+    }
+    MemoryDiag(_L("INIT FILE: FS CONNECT OK"));
 
     error = gRomFile.Open(
         gRomFs,
@@ -1128,11 +1185,16 @@ TInt NgbaMemoryInitFile(
 
     if (error != KErrNone)
     {
+        TBuf<64> msg;
+        msg.Copy(_L("INIT FILE: OPEN ERROR "));
+        msg.AppendNum(error);
+        MemoryDiag(msg);
         gRomFs.Close();
         return error;
     }
 
     gRomFileOpen = ETrue;
+    MemoryDiag(_L("INIT FILE: OPEN OK"));
 
     TInt actualSize = 0;
 
@@ -1141,6 +1203,14 @@ TInt NgbaMemoryInitFile(
     if (error != KErrNone ||
         actualSize != aRomSize)
     {
+        TBuf<96> msg;
+        msg.Copy(_L("INIT FILE: SIZE ERROR "));
+        msg.AppendNum(error);
+        msg.Append(_L(" ACTUAL "));
+        msg.AppendNum(actualSize);
+        msg.Append(_L(" EXPECTED "));
+        msg.AppendNum(aRomSize);
+        MemoryDiag(msg);
         NgbaMemoryShutdown();
 
         if (error != KErrNone)
@@ -1151,15 +1221,23 @@ TInt NgbaMemoryInitFile(
 
     gRom = NULL;
     gRomSize = aRomSize;
+    MemoryDiag(_L("INIT FILE: SIZE VERIFIED"));
 
     FlushRomCache();
+    MemoryDiag(_L("INIT FILE: CACHE FLUSHED"));
 
     // Tipe save (SRAM/Flash/EEPROM) dideteksi dari ROM, lalu muat file .sav.
     DetectSaveType();
+    MemoryDiag(_L("INIT FILE: SAVE TYPE SCAN OK"));
+
     BuildSavePath(aPath);
+    MemoryDiag(_L("INIT FILE: SAVE PATH BUILT"));
+
     LoadSaveFile();
+    MemoryDiag(_L("INIT FILE: SAVE FILE LOAD OK"));
 
     gNgbaMemoryReady = ETrue;
+    MemoryDiag(_L("INIT FILE: MEMORY READY"));
 
     return KErrNone;
 }
