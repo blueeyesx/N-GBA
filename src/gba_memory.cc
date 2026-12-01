@@ -24,7 +24,7 @@ namespace
     // (Sebelumnya hanya 1 blok 4 KB, sehingga fetch kode dan baca data
     //  ROM bergantian memicu pembacaan file di setiap akses.)
     const TInt KRomCacheSize = 4096;
-    const TInt KRomCacheSlots = 64;
+    const TInt KRomCacheSlots = 32;
 
     const TUint32 KEwramBase = 0x02000000u;
     const TUint32 KIwramBase = 0x03000000u;
