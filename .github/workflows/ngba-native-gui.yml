@@ -539,11 +539,7 @@ jobs:
           echo "=== Default symbian.toml from symbian init ==="
           cat "$PROJECT/symbian.toml"
 
-          echo "=== Repository symbian.toml ==="
-          cat "symbian.toml"
-
-          python3 - "$PROJECT/symbian.toml" "symbian.toml" \
-            "${{ matrix.architecture }}" <<'PY'
+          python3 - "$PROJECT/symbian.toml" "symbian.toml" <<'PY'
           import json
           import pathlib
           import re
@@ -552,19 +548,15 @@ jobs:
 
           target_path = pathlib.Path(sys.argv[1])
           repo_path = pathlib.Path(sys.argv[2])
-          architecture = sys.argv[3]
 
           target_text = target_path.read_text(encoding="utf-8")
           target_data = tomllib.loads(target_text)
           repo_data = tomllib.loads(repo_path.read_text(encoding="utf-8"))
 
           flat = {}
-          repo_key_section = {}
           for k, v in repo_data.items():
               if isinstance(v, dict):
-                  for sub_k, sub_v in v.items():
-                      flat[sub_k] = sub_v
-                      repo_key_section[sub_k] = k
+                  flat.update(v)
               else:
                   flat[k] = v
 
@@ -613,41 +605,22 @@ jobs:
               lines.insert(insert_idx, new_line)
               return "".join(lines)
 
-          # Tentukan bagian untuk setiap kunci agar tidak mencemari [application]
-          def find_target_section(key, fallback):
-              for sec_name, sec_dict in target_data.items():
-                  if isinstance(sec_dict, dict) and key in sec_dict:
-                      return sec_name
-              if key in repo_key_section and repo_key_section[key] != "application":
-                  return repo_key_section[key]
-              return fallback
-
-          # 1. [project]: vendor & version
+          # Biarkan [application] sepenuhnya sesuai bawaan symbian init (tanpa menambah field baru)
           for key in ("vendor", "version"):
               if key in flat:
-                  sec = find_target_section(key, "project")
-                  target_text = set_key_in_section(target_text, sec, key, to_toml_literal(flat[key]))
+                  for sec_name, sec_dict in target_data.items():
+                      if sec_name != "application" and isinstance(sec_dict, dict) and key in sec_dict:
+                          target_text = set_key_in_section(target_text, sec_name, key, to_toml_literal(flat[key]))
+                          break
 
-          # 2. [application]: pertahankan 'type' dan 'uid3' bawaan symbian init
-          app_sec = "application" if isinstance(target_data.get("application"), dict) else None
-          if app_sec:
-              target_text = set_key_in_section(target_text, app_sec, "architecture", to_toml_literal(architecture))
-              if "capabilities" in flat:
-                  target_text = set_key_in_section(target_text, app_sec, "capabilities", to_toml_literal(flat["capabilities"]))
-          else:
-              target_text = set_key_in_section(target_text, "project", "architecture", to_toml_literal(architecture))
-
-          # 3. [build]: parameter stack & heap (tidak boleh masuk ke [application])
+          # Atur kapasitas stack dan heap pada bagian [build]
           mem_defaults = {
               "stack_size": flat.get("stack_size", 131072),
               "heap_min": flat.get("heap_min", 1048576),
               "heap_max": flat.get("heap_max", 67108864),
           }
           for key, val in mem_defaults.items():
-              sec = find_target_section(key, "build")
-              if sec == "application":
-                  sec = "build"
-              target_text = set_key_in_section(target_text, sec, key, to_toml_literal(val))
+              target_text = set_key_in_section(target_text, "build", key, to_toml_literal(val))
 
           target_path.write_text(target_text, encoding="utf-8")
 
