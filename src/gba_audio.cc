@@ -205,8 +205,7 @@ void NgbaAudioReset()
     memset(gChannels, 0, sizeof(gChannels));
     for (TInt i = 0; i < 4; ++i)
         gChannels[i].noiseLfsr = 0x7FFFu;
-    // Flush pending audio without changing the consumer-owned read index.
-    gWriteFrame = gReadFrame;
+    // Preserve ring indices; the audio callback drains any short old tail.
     gSamplePhase = 0;
     gFrameSequencer = 0;
     gFrameStep = 0;
