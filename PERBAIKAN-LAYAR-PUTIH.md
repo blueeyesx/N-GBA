@@ -89,25 +89,3 @@ tahap inisialisasi (bukan sekadar forced blank).
 Cara membantu: jalankan Pokemon sekitar 1-2 menit, tekan MENU (keluar game),
 lalu kirim file log. Baris SNAP menunjukkan apakah game macet di loop, menunggu
 IRQ, atau hanya lambat.
-
-## Pembaruan 6: diuji dengan ROM Pokemon Emerald asli
-Emulator (inti CPU/PPU/DMA/timer/Flash) dijalankan di PC dengan ROM Pokemon
-Emerald 16 MB, lewat jalur RAM maupun jalur file (cache ROM) yang dipakai di
-ponsel. Hasilnya identik dan benar: Flash 128K terdeteksi otomatis, layar putih
-~170 frame (memang begitu pada Pokemon), lalu logo Game Freak, intro, layar
-judul, dan pidato Prof. Birch tampil dengan teks dan sprite benar.
-Artinya "putih terus" di ponsel hampir pasti karena KECEPATAN: Pokemon butuh
-sekitar 190 frame sebelum gambar pertama, dan ponsel yang lambat membuat masa
-putih itu terasa sangat lama.
-
-Optimasi kecepatan (PC: 269 fps -> 417 fps pada 240 frame pertama Pokemon):
-- cek Ready/Halt/IRQ per instruksi kini inline (tanpa pemanggilan fungsi)
-- jalur baca ROM/RAM 16/32-bit lebih langsung
-- konversi warna dengan tabel LUT, bitmap 2x siap pakai + BitBlt (tanpa stretch)
-- redraw parsial: tiap frame hanya area game digambar ulang; tombol/status
-  tiap ~15 frame atau saat tombol berubah
-- fungsi memset/memcmp/memmove diganti Mem:: Symbian (menghindari error build)
-
-Tampilan status kini memuat FPS (frame per detik nyata). Kirim angka FPS itu
-agar kecepatan di E6 bisa dinilai. File gba_bios.bin tidak dipakai (emulator
-memakai BIOS HLE) dan tidak disertakan di zip.

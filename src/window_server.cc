@@ -31,10 +31,6 @@ const TInt KFrameMicroSeconds = 16743;
 TUint16 gGameKeyMask = 0;
 TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
-TInt gFps = 0;            // frame per detik terukur (waktu nyata)
-TInt gFpsFrames = 0;
-TTime gFpsStart;
-TUint16 gLastDrawnMask = 0;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
 
@@ -74,9 +70,6 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     if (aCpu.halted) {
         text.Append(_L(" HALT"));
     }
-
-    text.Append(_L(" FPS:"));
-    text.AppendNum(gFps);
 
     NgbaScreenViewSetStatus(text);
 
@@ -247,8 +240,6 @@ void LogGameSnapshot(const TDesC& aTag, const TNgbaCpuState& aCpu)
     t.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
     t.Append(_L(" DS:"));
     t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000004u), EHex, 4);
-    t.Append(_L(" FPS:"));
-    t.AppendNum(gFps);
     LogMessage(t);
 
     t.Copy(_L("SNAP2 IE:"));
@@ -2214,21 +2205,6 @@ TInt RunWindowServer()
                                                 }
 
                                                 ++gFrameCount;
-
-                                                if (gFrameCount == 1) {
-                                                    gFpsStart = frameEnd;
-                                                    gFpsFrames = 0;
-                                                    gFps = 0;
-                                                }
-
-                                                ++gFpsFrames;
-
-                                                if (I64INT(frameEnd.MicroSecondsFrom(gFpsStart).Int64()) >= 1000000) {
-                                                    gFps = gFpsFrames;
-                                                    gFpsFrames = 0;
-                                                    gFpsStart = frameEnd;
-                                                }
-
                                                 UpdateGameStatus(cpu);
 
                                                 if (gFrameCount == 30 || gFrameCount == 120 ||
@@ -2301,20 +2277,7 @@ TInt RunWindowServer()
                                                       // Perbarui tampilan framebuffer
                                                       // (kecuali frame yang dilewati).
                                                       if (drawThisFrame) {
-                                                          const TUint16 mask =
-                                                              static_cast<TUint16>(
-                                                                  gGameKeyMask | gGameTouchMask
-                                                              );
-
-                                                          // Penuh tiap ~15 frame (status) atau saat tombol
-                                                          // berubah; selain itu hanya area game.
-                                                          if ((gFrameCount % 15) == 0 || mask != gLastDrawnMask) {
-                                                              window.Invalidate();
-                                                              gLastDrawnMask = mask;
-                                                          }
-                                                          else {
-                                                              window.Invalidate(NgbaScreenViewGameRect(size));
-                                                          }
+                                                          window.Invalidate();
                                                       }
                                                    }
                                                 }
@@ -2337,20 +2300,6 @@ TInt RunWindowServer()
                                         if (redraw.Handle() == 2) {
                                             window.BeginRedraw(redraw.Rect());
                                             gc.Activate(window);
-
-                                            // Redraw yang hanya mengenai area game: lewati tombol/status.
-                                            {
-                                                const TRect gameRect = NgbaScreenViewGameRect(size);
-                                                const TRect rr = redraw.Rect();
-
-                                                NgbaScreenViewSetGameOnly(
-                                                    page == EGamePage &&
-                                                    rr.iTl.iX >= gameRect.iTl.iX &&
-                                                    rr.iTl.iY >= gameRect.iTl.iY &&
-                                                    rr.iBr.iX <= gameRect.iBr.iX &&
-                                                    rr.iBr.iY <= gameRect.iBr.iY
-                                                );
-                                            }
 
                                             DrawMenu(
                                                 gc,

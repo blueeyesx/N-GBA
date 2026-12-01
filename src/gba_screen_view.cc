@@ -297,70 +297,13 @@ namespace
             aGc.DiscardFont();
     }
 
-    // Tabel konversi RGB555 -> XRGB8888 (32768 entri): satu lookup per piksel.
-    TUint32 gPalLut[32768];
-    TBool gLutReady = EFalse;
-
-    // Skala bitmap saat ini (bitmap berukuran 240*skala x 160*skala).
-    TInt gBitmapScale = 1;
-
-    void BuildLut()
-    {
-        for (TUint32 c = 0; c < 32768u; ++c)
-        {
-            const TUint32 r5 = c & 0x1Fu;
-            const TUint32 g5 = (c >> 5) & 0x1Fu;
-            const TUint32 b5 = (c >> 10) & 0x1Fu;
-
-            const TUint32 r8 = (r5 << 3) | (r5 >> 2);
-            const TUint32 g8 = (g5 << 3) | (g5 >> 2);
-            const TUint32 b8 = (b5 << 3) | (b5 >> 2);
-
-            gPalLut[c] = 0xFF000000u | (r8 << 16) | (g8 << 8) | b8;
-        }
-
-        gLutReady = ETrue;
-    }
-
-    // Membuat ulang bitmap bila skala berubah.
-    TBool EnsureBitmap(TInt aScale)
-    {
-        if (gFrameBitmap != NULL && gBitmapScale == aScale)
-            return ETrue;
-
-        delete gFrameBitmap;
-        gFrameBitmap = new CFbsBitmap();
-
-        if (gFrameBitmap == NULL)
-            return EFalse;
-
-        const TInt error = gFrameBitmap->Create(
-            TSize(KGbaScreenWidth * aScale, KGbaScreenHeight * aScale),
-            EColor16MU
-        );
-
-        if (error != KErrNone)
-        {
-            delete gFrameBitmap;
-            gFrameBitmap = NULL;
-            gInitError = error;
-            return EFalse;
-        }
-
-        gBitmapScale = aScale;
-        return ETrue;
-    }
-
-    // Menyalin framebuffer RGB555 ke bitmap XRGB8888 berskala bulat.
-    TBool ConvertFrame(TInt aScale)
+    // Menyalin framebuffer RGB555 ke bitmap XRGB8888 240x160.
+    TBool ConvertFrame()
     {
         const TUint16* source = NgbaPpuGetFrameBufferRgb555();
 
-        if (source == NULL || !EnsureBitmap(aScale))
+        if (source == NULL || gFrameBitmap == NULL)
             return EFalse;
-
-        if (!gLutReady)
-            BuildLut();
 
         gFrameBitmap->LockHeap();
 
@@ -374,56 +317,31 @@ namespace
         }
 
         const TInt stride = gFrameBitmap->DataStride();
-        const TInt rowBytes = KGbaScreenWidth * aScale * 4;
 
         for (TInt y = 0; y < KGbaScreenHeight; ++y)
         {
             const TUint16* row = source + y * KGbaScreenWidth;
-            TUint32* dst = reinterpret_cast<TUint32*>(
-                base + (y * aScale) * stride
-            );
+            TUint32* dst = reinterpret_cast<TUint32*>(base + y * stride);
 
-            if (aScale == 1)
+            for (TInt x = 0; x < KGbaScreenWidth; ++x)
             {
-                for (TInt x = 0; x < KGbaScreenWidth; ++x)
-                    dst[x] = gPalLut[row[x] & 0x7FFFu];
-            }
-            else if (aScale == 2)
-            {
-                for (TInt x = 0; x < KGbaScreenWidth; ++x)
-                {
-                    const TUint32 v = gPalLut[row[x] & 0x7FFFu];
-                    dst[x * 2] = v;
-                    dst[x * 2 + 1] = v;
-                }
-            }
-            else
-            {
-                for (TInt x = 0; x < KGbaScreenWidth; ++x)
-                {
-                    const TUint32 v = gPalLut[row[x] & 0x7FFFu];
+                const TUint32 c = row[x] & 0x7FFFu;
 
-                    for (TInt k = 0; k < aScale; ++k)
-                        dst[x * aScale + k] = v;
-                }
-            }
+                const TUint32 r5 = c & 0x1Fu;
+                const TUint32 g5 = (c >> 5) & 0x1Fu;
+                const TUint32 b5 = (c >> 10) & 0x1Fu;
 
-            for (TInt r = 1; r < aScale; ++r)
-            {
-                Mem::Copy(
-                    base + (y * aScale + r) * stride,
-                    dst,
-                    rowBytes
-                );
+                const TUint32 r8 = (r5 << 3) | (r5 >> 2);
+                const TUint32 g8 = (g5 << 3) | (g5 >> 2);
+                const TUint32 b8 = (b5 << 3) | (b5 >> 2);
+
+                dst[x] = 0xFF000000u | (r8 << 16) | (g8 << 8) | b8;
             }
         }
 
         gFrameBitmap->UnlockHeap();
         return ETrue;
     }
-
-    // Hanya gambar area game (redraw parsial): tombol/status dilewati.
-    TBool gGameOnly = EFalse;
 }
 
 // --------------------------------------------------
@@ -493,11 +411,6 @@ TInt NgbaScreenViewError()
     return gInitError;
 }
 
-void NgbaScreenViewSetGameOnly(TBool aGameOnly)
-{
-    gGameOnly = aGameOnly;
-}
-
 void NgbaScreenViewSetStatus(const TDesC& aText)
 {
     gStatus.Copy(aText.Left(gStatus.MaxLength()));
@@ -562,30 +475,14 @@ void NgbaScreenViewDraw(
     aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
     aGc.SetBrushColor(KRgbBlack);
     aGc.SetPenStyle(CGraphicsContext::ENullPen);
-
-    if (!gGameOnly)
-        aGc.Clear(aTargetRect);
-
+    aGc.Clear(aTargetRect);
     aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 
     const TRect gameRect = ComputeGameRect(size);
 
-    // Skala bulat (480x320 pada E6) -> BitBlt tanpa peregangan.
-    TInt scale = 1;
-
-    if (gameRect.Width() % KGbaScreenWidth == 0 &&
-        gameRect.Height() == (gameRect.Width() / KGbaScreenWidth) * KGbaScreenHeight &&
-        gameRect.Width() / KGbaScreenWidth <= 4)
+    if (gFrameBitmap != NULL && ConvertFrame())
     {
-        scale = gameRect.Width() / KGbaScreenWidth;
-    }
-
-    if (ConvertFrame(scale))
-    {
-        if (scale > 1 || gameRect.Width() == KGbaScreenWidth)
-            aGc.BitBlt(gameRect.iTl, gFrameBitmap);
-        else
-            aGc.DrawBitmap(gameRect, gFrameBitmap);
+        aGc.DrawBitmap(gameRect, gFrameBitmap);
     }
     else
     {
@@ -605,9 +502,6 @@ void NgbaScreenViewDraw(
             aGc.DiscardFont();
         }
     }
-
-    if (gGameOnly)
-        return;
 
     // Tombol sentuh + status.
     gStatusX = 6;
