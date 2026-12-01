@@ -7,7 +7,7 @@ namespace
     CFbsBitmap* gFrameBitmap = NULL;
     TUint32 gColorLut[32768];
     const TInt KScaledWidth = 640;
-    const TInt KScaledHeight = 427;
+    const TInt KScaledHeight = 426;
 
     TBool gOwnsFbsSession = EFalse;
     TInt gInitError = KErrNotReady;
@@ -213,7 +213,7 @@ namespace
             aGc.DiscardFont();
     }
 
-    // Menyalin framebuffer RGB555 ke bitmap XRGB8888 240x160.
+    // Mengubah framebuffer RGB555 menjadi bitmap XRGB8888 640x426 siap-BitBlt.
     TBool ConvertFrame()
     {
         const TUint16* source = NgbaPpuGetFrameBufferRgb555();
