@@ -1,4 +1,3 @@
-
 #include "gba_memory.h"
 #include "gba_ppu.h"
 
@@ -499,7 +498,7 @@ namespace
         return ETrue;
     }
 
-    // Mencari penanda library save pada ROM (EEPROM_V, FLASH1M_V, ...).
+    // Mencari penanda library save pada ROM (EEPROM_V, FLASH1M_V, SRAM_V, ...).
     TUint8 gScanBuffer[0x10000 + 16];
 
     void DetectSaveType()
@@ -508,7 +507,6 @@ namespace
 
         TInt carry = 0;
         TInt pos = 0;
-        TBool sawSram = EFalse;
 
         while (pos < gRomSize)
         {
@@ -559,9 +557,19 @@ namespace
                     return;
                 }
 
+                if (c == 'S' && left >= 8 &&
+                    MatchTag(t, "SRAM_F_V", 8))
+                {
+                    gSaveType = ESaveSram;
+                    return;
+                }
+
                 if (c == 'S' && left >= 6 &&
                     MatchTag(t, "SRAM_V", 6))
-                    sawSram = ETrue;
+                {
+                    gSaveType = ESaveSram;
+                    return;
+                }
             }
 
             // Sisakan 15 byte terakhir agar penanda di batas blok terbaca.
@@ -569,8 +577,6 @@ namespace
             Mem::Move(gScanBuffer, gScanBuffer + n - carry, carry);
             pos += des.Length();
         }
-
-        (void)sawSram;
     }
 
     void BuildSavePath(const TDesC& aRomPath)
@@ -1594,4 +1600,3 @@ void NgbaMemoryTickTimers(TInt aCycles)
         gTimerCounter[i] = counter;
     }
 }
-
