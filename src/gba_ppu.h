@@ -37,6 +37,9 @@ const TUint16* NgbaPpuGetFrameBufferRgb555();
 // Mematikan render scanline (frame skip) tanpa menghentikan emulasi.
 void NgbaPpuSetRenderEnabled(TBool aEnabled);
 
+// Waktu relatif FastCounter untuk CPU/timer/audio dan rendering PPU per frame.
+void NgbaPpuGetPerformanceTicks(TUint32& aCpuTicks, TUint32& aPpuTicks);
+
 // Nilai register DISPCNT saat ini (untuk diagnosa di layar).
 TUint16 NgbaPpuGetDispCnt();
 
