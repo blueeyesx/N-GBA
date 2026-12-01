@@ -1825,7 +1825,7 @@ TInt RunWindowServer()
                                     // Dispatch completed Symbian active objects without
                                     // replacing the stable Window Server event loop.
                                     TInt activeError = KErrNone;
-                                    while (CActiveScheduler::RunIfReady(activeError)) {
+                                    while (CActiveScheduler::RunIfReady(activeError, CActive::EPriorityIdle)) {
                                     }
                                     if (activeError != KErrNone) {
                                         LogMessage(_L("ACTIVE SCHEDULER CALLBACK ERROR"));
