@@ -31,6 +31,10 @@ const TInt KFrameMicroSeconds = 16743;
 TUint16 gGameKeyMask = 0;
 TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
+TInt gFps = 0;            // frame per detik terukur (waktu nyata)
+TInt gFpsFrames = 0;
+TTime gFpsStart;
+TUint16 gLastDrawnMask = 0;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
 
@@ -70,6 +74,9 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     if (aCpu.halted) {
         text.Append(_L(" HALT"));
     }
+
+    text.Append(_L(" FPS:"));
+    text.AppendNum(gFps);
 
     NgbaScreenViewSetStatus(text);
 
@@ -217,6 +224,62 @@ void LogMessage(const TDesC& message)
     }
 
     fs.Close();
+}
+
+// Cuplikan keadaan emulator ke log (untuk mencari penyebab layar putih).
+void LogGameSnapshot(const TDesC& aTag, const TNgbaCpuState& aCpu)
+{
+    TBuf<160> t;
+
+    t.Copy(_L("SNAP "));
+    t.Append(aTag);
+    t.Append(_L(" F:"));
+    t.AppendNum(static_cast<TInt>(gFrameCount));
+    t.Append(_L(" PC:"));
+    t.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
+    t.Append(_L(" CP:"));
+    t.AppendNumFixedWidthUC(aCpu.cpsr, EHex, 8);
+    t.Append(_L(" T:"));
+    t.AppendNum(static_cast<TInt>(aCpu.thumb ? 1 : 0));
+    t.Append(_L(" H:"));
+    t.AppendNum(static_cast<TInt>(aCpu.halted ? 1 : 0));
+    t.Append(_L(" DC:"));
+    t.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
+    t.Append(_L(" DS:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000004u), EHex, 4);
+    t.Append(_L(" FPS:"));
+    t.AppendNum(gFps);
+    LogMessage(t);
+
+    t.Copy(_L("SNAP2 IE:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000200u), EHex, 4);
+    t.Append(_L(" IF:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000202u), EHex, 4);
+    t.Append(_L(" IME:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000208u), EHex, 4);
+    t.Append(_L(" BIF:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x03007FF8u), EHex, 4);
+    t.Append(_L(" VEC:"));
+    t.AppendNumFixedWidthUC(NgbaMemoryRead32(0x03007FFCu), EHex, 8);
+    t.Append(_L(" SV:"));
+    t.AppendNum(NgbaMemoryGetSaveType());
+    t.Append(_L(" LR:"));
+    t.AppendNumFixedWidthUC(aCpu.r[14], EHex, 8);
+    t.Append(_L(" SP:"));
+    t.AppendNumFixedWidthUC(aCpu.r[13], EHex, 8);
+    LogMessage(t);
+
+    t.Copy(_L("SNAP3 TM:"));
+    for (TInt i = 0; i < 4; ++i) {
+        t.AppendNumFixedWidthUC(NgbaMemoryRead32(0x04000100u + i * 4), EHex, 8);
+        t.Append(_L(" "));
+    }
+    t.Append(_L("DMA:"));
+    for (TInt i = 0; i < 4; ++i) {
+        t.AppendNumFixedWidthUC(NgbaMemoryRead32(0x040000B8u + i * 12), EHex, 8);
+        t.Append(_L(" "));
+    }
+    LogMessage(t);
 }
 
 void LogCpuDiagnostic(const char* diagnostic)
@@ -1470,6 +1533,19 @@ void ActivateSelected(
             );
 
             if (loadError == KErrNone) {
+                {
+                    // Konfigurasi game (game_config.ini) menentukan tipe Flash.
+                    TNgbaGameConfig config;
+                    NgbaGetGameConfig(config);
+
+                    if (config.found && config.flashRomSize >= 128 * 1024) {
+                        NgbaMemorySetSaveType(2);
+                    }
+                    else if (config.found && config.flashRomSize >= 64 * 1024) {
+                        NgbaMemorySetSaveType(1);
+                    }
+                }
+
                 NgbaCpuReset(cpu);
                 NgbaPpuReset();
 
@@ -2023,6 +2099,8 @@ TInt RunWindowServer()
                                                 key == EKeyBackspace ||
                                                 key == EKeyEscape
                                             ) {
+                                                LogGameSnapshot(_L("EXIT"), cpu);
+
                                                 gGameKeyMask = 0;
                                                 gGameTouchMask = 0;
                                                 NgbaMemorySetKeys(0);
@@ -2136,7 +2214,27 @@ TInt RunWindowServer()
                                                 }
 
                                                 ++gFrameCount;
+
+                                                if (gFrameCount == 1) {
+                                                    gFpsStart = frameEnd;
+                                                    gFpsFrames = 0;
+                                                    gFps = 0;
+                                                }
+
+                                                ++gFpsFrames;
+
+                                                if (I64INT(frameEnd.MicroSecondsFrom(gFpsStart).Int64()) >= 1000000) {
+                                                    gFps = gFpsFrames;
+                                                    gFpsFrames = 0;
+                                                    gFpsStart = frameEnd;
+                                                }
+
                                                 UpdateGameStatus(cpu);
+
+                                                if (gFrameCount == 30 || gFrameCount == 120 ||
+                                                    gFrameCount == 400 || gFrameCount == 1500) {
+                                                    LogGameSnapshot(_L("T"), cpu);
+                                                }
 
                                                 if (stepResult != ENgbaCpuOk) {
                                                     cpuActive = EFalse;
@@ -2203,7 +2301,20 @@ TInt RunWindowServer()
                                                       // Perbarui tampilan framebuffer
                                                       // (kecuali frame yang dilewati).
                                                       if (drawThisFrame) {
-                                                          window.Invalidate();
+                                                          const TUint16 mask =
+                                                              static_cast<TUint16>(
+                                                                  gGameKeyMask | gGameTouchMask
+                                                              );
+
+                                                          // Penuh tiap ~15 frame (status) atau saat tombol
+                                                          // berubah; selain itu hanya area game.
+                                                          if ((gFrameCount % 15) == 0 || mask != gLastDrawnMask) {
+                                                              window.Invalidate();
+                                                              gLastDrawnMask = mask;
+                                                          }
+                                                          else {
+                                                              window.Invalidate(NgbaScreenViewGameRect(size));
+                                                          }
                                                       }
                                                    }
                                                 }
@@ -2226,6 +2337,20 @@ TInt RunWindowServer()
                                         if (redraw.Handle() == 2) {
                                             window.BeginRedraw(redraw.Rect());
                                             gc.Activate(window);
+
+                                            // Redraw yang hanya mengenai area game: lewati tombol/status.
+                                            {
+                                                const TRect gameRect = NgbaScreenViewGameRect(size);
+                                                const TRect rr = redraw.Rect();
+
+                                                NgbaScreenViewSetGameOnly(
+                                                    page == EGamePage &&
+                                                    rr.iTl.iX >= gameRect.iTl.iX &&
+                                                    rr.iTl.iY >= gameRect.iTl.iY &&
+                                                    rr.iBr.iX <= gameRect.iBr.iX &&
+                                                    rr.iBr.iY <= gameRect.iBr.iY
+                                                );
+                                            }
 
                                             DrawMenu(
                                                 gc,

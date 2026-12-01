@@ -52,6 +52,9 @@ TUint16 NgbaScreenViewHitTest(
     const TSize& aSize
 );
 
+// Bila ETrue, NgbaScreenViewDraw hanya menggambar area game (redraw parsial).
+void NgbaScreenViewSetGameOnly(TBool aGameOnly);
+
 // Teks status satu baris yang ditampilkan di area kontrol.
 void NgbaScreenViewSetStatus(const TDesC& aText);
 
