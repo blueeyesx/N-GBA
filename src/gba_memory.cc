@@ -557,10 +557,11 @@ namespace
         {
             TInt want = gRomSize - pos;
 
-            if (want > 0x10000)
-                want = 0x10000;
+            // Descriptor Symbian memakai panjang maksimum 16-bit; hindari 0x10000.
+            if (want > 0xF000)
+                want = 0xF000;
 
-            TPtr8 des(gScanBuffer + carry, 0, 0x10000);
+            TPtr8 des(gScanBuffer + carry, 0, 0xF000);
 
             if (gRomFile.Read(pos, des, want) != KErrNone ||
                 des.Length() <= 0)
