@@ -1,4 +1,4 @@
-name: N-GBA - Nokia E6 Native GUI (ARMv6)
+name: N-GBA - Nokia E6 Native GUI
 
 on:
   workflow_dispatch:
