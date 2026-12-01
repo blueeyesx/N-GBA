@@ -2230,6 +2230,20 @@ TInt RunWindowServer()
                                                 ++gFrameCount;
                                                 UpdateGameStatus(cpu);
 
+                                                if ((gFrameCount % 120) == 0) {
+                                                    TUint32 cpuTicks = 0;
+                                                    TUint32 ppuTicks = 0;
+                                                    NgbaPpuGetPerformanceTicks(cpuTicks, ppuTicks);
+                                                    TBuf<96> perfLog;
+                                                    perfLog.Copy(_L("PERF CPU_TICKS:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(cpuTicks));
+                                                    perfLog.Append(_L(" PPU_TICKS:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(ppuTicks));
+                                                    perfLog.Append(_L(" FRAME:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(gFrameCount));
+                                                    LogMessage(perfLog);
+                                                }
+
                                                 if (gFrameCount == 30 || gFrameCount == 120 ||
                                                     gFrameCount == 400 || gFrameCount == 1500) {
                                                     LogGameSnapshot(_L("T"), cpu);
