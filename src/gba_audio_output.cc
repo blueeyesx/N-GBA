@@ -171,8 +171,6 @@ namespace
 
 TInt NgbaAudioOutputThread()
 {
-    gAudioStopRequested = 0;
-
     CActiveScheduler* scheduler = new CActiveScheduler;
     if (scheduler == NULL)
         return KErrNoMemory;
