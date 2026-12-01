@@ -5,6 +5,7 @@
 #include "gba_memory.h"
 #include "gba_ppu.h"
 #include "gba_screen_view.h"
+#include "gba_audio_output.h"
 
 #include <e32base.h>
 #include <e32std.h>
@@ -13,6 +14,11 @@
 #include <w32std.h>
 
 namespace {
+
+TInt NgbaAudioOutputThreadEntry(TAny*)
+{
+    return NgbaAudioOutputThread();
+}
 
 const TInt KMainMenuCount = 8;
 const TInt KSettingsMenuCount = 3;
@@ -1376,7 +1382,9 @@ void ActivateSelected(
     char* diagnostic,
     TUint32& previousAddress,
     TUint32& previousOpcode,
-    TBool& hasPreviousInstruction
+    TBool& hasPreviousInstruction,
+    RThread& audioThread,
+    TBool& audioThreadStarted
 )
 {
     if (page == EMainPage) {
@@ -1583,6 +1591,31 @@ void ActivateSelected(
                 successEntry.Append(loadedRomName);
                 LogMessage(successEntry);
 
+                // Start the Symbian speaker stream in an isolated thread.
+                // Audio startup errors must never prevent the GUI/game from running.
+                if (!audioThreadStarted) {
+                    const TInt audioCreateError = audioThread.Create(
+                        _L("N-GBA-Audio"),
+                        NgbaAudioOutputThreadEntry,
+                        0x8000,
+                        0x10000,
+                        0x40000,
+                        NULL
+                    );
+
+                    if (audioCreateError == KErrNone) {
+                        audioThread.Resume();
+                        audioThreadStarted = ETrue;
+                        LogMessage(_L("AUDIO OUTPUT THREAD STARTED"));
+                    }
+                    else {
+                        TBuf<64> audioErrorEntry;
+                        audioErrorEntry.Copy(_L("AUDIO THREAD CREATE FAILED: "));
+                        audioErrorEntry.AppendNum(audioCreateError);
+                        LogMessage(audioErrorEntry);
+                    }
+                }
+
                 if (timerReady) {
                     cpuActive = ETrue;
 
@@ -1680,6 +1713,9 @@ void GoBack(
 
 TInt RunWindowServer()
 {
+    RThread audioThread;
+    TBool audioThreadStarted = EFalse;
+
     RWsSession session;
 
     TInt error = session.Connect();
@@ -2036,7 +2072,9 @@ TInt RunWindowServer()
                                                     diagnostic,
                                                     previousAddress,
                                                     previousOpcode,
-                                                    hasPreviousInstruction
+                                                    hasPreviousInstruction,
+                                                    audioThread,
+                                                    audioThreadStarted
                                                 );
 
                                                 if (
@@ -2397,6 +2435,16 @@ TInt RunWindowServer()
                 }
             }
         }
+    }
+
+    if (audioThreadStarted) {
+        // Ask the MDA stream thread to stop cleanly before releasing emulator state.
+        TRequestStatus audioExitStatus;
+        audioThread.Logon(audioExitStatus);
+        NgbaAudioOutputRequestStop();
+        User::WaitForRequest(audioExitStatus);
+        audioThread.Close();
+        LogMessage(_L("AUDIO OUTPUT THREAD STOPPED"));
     }
 
     NgbaScreenViewShutdown();
