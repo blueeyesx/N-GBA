@@ -22,6 +22,13 @@ namespace
     };
 
     TUint8 gRegs[0x48];
+
+    // Direct Sound FIFO A/B: 32-byte hardware FIFOs.
+    TUint8 gFifo[2][32];
+    TInt gFifoRead[2] = { 0, 0 };
+    TInt gFifoWrite[2] = { 0, 0 };
+    TInt gFifoCount[2] = { 0, 0 };
+    TInt gFifoLastSample[2] = { 0, 0 };
     TChannel gChannels[4];
     TInt16 gPcm[KRingFrames * 2];
     volatile TInt gReadFrame = 0;
@@ -203,6 +210,11 @@ void NgbaAudioReset()
 {
     memset(gRegs, 0, sizeof(gRegs));
     memset(gChannels, 0, sizeof(gChannels));
+    memset(gFifo, 0, sizeof(gFifo));
+    gFifoRead[0] = gFifoRead[1] = 0;
+    gFifoWrite[0] = gFifoWrite[1] = 0;
+    gFifoCount[0] = gFifoCount[1] = 0;
+    gFifoLastSample[0] = gFifoLastSample[1] = 0;
     for (TInt i = 0; i < 4; ++i)
         gChannels[i].noiseLfsr = 0x7FFFu;
     // Preserve ring indices; the audio callback drains any short old tail.
@@ -323,4 +335,63 @@ TInt NgbaAudioReadPcm(TInt16* aDestInterleaved, TInt aMaxFrames)
 TInt NgbaAudioQueuedFrames()
 {
     return (gWriteFrame - gReadFrame) & KRingMask;
+}
+
+
+void NgbaAudioWriteFifo8(TUint32 aAddress, TUint8 aValue)
+{
+    TInt fifo = -1;
+    if (aAddress >= 0x040000A0u && aAddress <= 0x040000A3u)
+        fifo = 0;
+    else if (aAddress >= 0x040000A4u && aAddress <= 0x040000A7u)
+        fifo = 1;
+    if (fifo < 0 || gFifoCount[fifo] >= 32)
+        return;
+
+    gFifo[fifo][gFifoWrite[fifo]] = aValue;
+    gFifoWrite[fifo] = (gFifoWrite[fifo] + 1) & 31;
+    ++gFifoCount[fifo];
+}
+
+void NgbaAudioTimerOverflow(TInt aTimer)
+{
+    if (aTimer < 0 || aTimer > 1)
+        return;
+    const TUint16 control = ReadReg16(0x22);
+    for (TInt fifo = 0; fifo < 2; ++fifo)
+    {
+        const TInt selectedTimer = (control & (fifo == 0 ? 0x0400u : 0x4000u)) ? 1 : 0;
+        if (selectedTimer != aTimer)
+            continue;
+        if (gFifoCount[fifo] > 0)
+        {
+            gFifoLastSample[fifo] =
+                static_cast<TInt8>(gFifo[fifo][gFifoRead[fifo]]);
+            gFifoRead[fifo] = (gFifoRead[fifo] + 1) & 31;
+            --gFifoCount[fifo];
+        }
+        else
+            gFifoLastSample[fifo] = 0;
+    }
+}
+
+TBool NgbaAudioFifoNeedsDma(TInt aFifo)
+{
+    if (aFifo < 0 || aFifo > 1)
+        return EFalse;
+    return gFifoCount[aFifo] <= 16;
+}
+
+void NgbaAudioFifoDmaWrite32(TInt aFifo, TUint32 aValue)
+{
+    if (aFifo < 0 || aFifo > 1)
+        return;
+    NgbaAudioWriteFifo8(aFifo == 0 ? 0x040000A0u : 0x040000A4u,
+                        static_cast<TUint8>(aValue));
+    NgbaAudioWriteFifo8(aFifo == 0 ? 0x040000A0u : 0x040000A4u,
+                        static_cast<TUint8>(aValue >> 8));
+    NgbaAudioWriteFifo8(aFifo == 0 ? 0x040000A0u : 0x040000A4u,
+                        static_cast<TUint8>(aValue >> 16));
+    NgbaAudioWriteFifo8(aFifo == 0 ? 0x040000A0u : 0x040000A4u,
+                        static_cast<TUint8>(aValue >> 24));
 }
