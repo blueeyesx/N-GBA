@@ -427,7 +427,7 @@ jobs:
               selected_by_file.setdefault(cc, []).append(item)
               freed_bytes += est_bytes
               print(f"Heap-allocating {cc.name}:{name} (~{est_bytes // 1024} KiB)")
-              if freed_bytes >= 768 * 1024:
+              if freed_bytes >= 1024 * 1024:
                   break
 
           for cc, items in selected_by_file.items():
@@ -539,6 +539,9 @@ jobs:
           echo "=== Default symbian.toml from symbian init ==="
           cat "$PROJECT/symbian.toml"
 
+          echo "=== Repository symbian.toml ==="
+          cat "symbian.toml"
+
           python3 - "$PROJECT/symbian.toml" "symbian.toml" \
             "${{ matrix.architecture }}" <<'PY'
           import json
@@ -552,45 +555,18 @@ jobs:
           architecture = sys.argv[3]
 
           target_text = target_path.read_text(encoding="utf-8")
+          target_data = tomllib.loads(target_text)
           repo_data = tomllib.loads(repo_path.read_text(encoding="utf-8"))
 
           flat = {}
+          repo_key_section = {}
           for k, v in repo_data.items():
               if isinstance(v, dict):
-                  flat.update(v)
+                  for sub_k, sub_v in v.items():
+                      flat[sub_k] = sub_v
+                      repo_key_section[sub_k] = k
               else:
                   flat[k] = v
-
-          uid_raw = flat.get("uid3")
-          valid_experimental_uid = False
-          if isinstance(uid_raw, int):
-              valid_experimental_uid = 0xF0000000 <= uid_raw <= 0xFFFFFFFF
-          elif isinstance(uid_raw, str):
-              try:
-                  uid_val = int(uid_raw.strip(), 0)
-                  valid_experimental_uid = 0xF0000000 <= uid_val <= 0xFFFFFFFF
-              except ValueError:
-                  valid_experimental_uid = False
-
-          if not valid_experimental_uid:
-              flat.pop("uid3", None)
-
-          flat["architecture"] = architecture
-          flat.setdefault("stack_size", 131072)
-          flat.setdefault("heap_min", 1048576)
-          flat.setdefault("heap_max", 67108864)
-
-          allowed_keys = (
-              "type",
-              "uid3",
-              "architecture",
-              "vendor",
-              "version",
-              "capabilities",
-              "stack_size",
-              "heap_min",
-              "heap_max",
-          )
 
           def to_toml_literal(val):
               if isinstance(val, bool):
@@ -601,17 +577,77 @@ jobs:
                   return json.dumps(val)
               raise TypeError(f"Unsupported TOML value: {val!r}")
 
-          for key in allowed_keys:
-              if key not in flat:
-                  continue
-              literal = to_toml_literal(flat[key])
-              pattern = rf"(?m)^(\s*{re.escape(key)}\s*=\s*).*$"
-              if re.search(pattern, target_text):
-                  target_text = re.sub(pattern, rf"\g<1>{literal}", target_text, count=1)
-              else:
-                  if not target_text.endswith("\n"):
-                      target_text += "\n"
-                  target_text += f"{key} = {literal}\n"
+          def set_key_in_section(text, section, key, literal):
+              lines = text.splitlines(keepends=True)
+              sec_header = f"[{section}]"
+              sec_start = None
+              sec_end = len(lines)
+
+              for idx, line in enumerate(lines):
+                  stripped = line.strip()
+                  if stripped.startswith("[") and stripped.endswith("]"):
+                      if stripped == sec_header:
+                          sec_start = idx
+                      elif sec_start is not None:
+                          sec_end = idx
+                          break
+
+              new_line = f"{key} = {literal}\n"
+
+              if sec_start is None:
+                  if lines and not lines[-1].endswith("\n"):
+                      lines[-1] += "\n"
+                  lines.append(f"\n{sec_header}\n")
+                  lines.append(new_line)
+                  return "".join(lines)
+
+              key_re = re.compile(rf"^\s*{re.escape(key)}\s*=")
+              for idx in range(sec_start + 1, sec_end):
+                  if key_re.match(lines[idx]):
+                      lines[idx] = new_line
+                      return "".join(lines)
+
+              insert_idx = sec_end
+              while insert_idx > sec_start + 1 and lines[insert_idx - 1].strip() == "":
+                  insert_idx -= 1
+              lines.insert(insert_idx, new_line)
+              return "".join(lines)
+
+          # Tentukan bagian untuk setiap kunci agar tidak mencemari [application]
+          def find_target_section(key, fallback):
+              for sec_name, sec_dict in target_data.items():
+                  if isinstance(sec_dict, dict) and key in sec_dict:
+                      return sec_name
+              if key in repo_key_section and repo_key_section[key] != "application":
+                  return repo_key_section[key]
+              return fallback
+
+          # 1. [project]: vendor & version
+          for key in ("vendor", "version"):
+              if key in flat:
+                  sec = find_target_section(key, "project")
+                  target_text = set_key_in_section(target_text, sec, key, to_toml_literal(flat[key]))
+
+          # 2. [application]: pertahankan 'type' dan 'uid3' bawaan symbian init
+          app_sec = "application" if isinstance(target_data.get("application"), dict) else None
+          if app_sec:
+              target_text = set_key_in_section(target_text, app_sec, "architecture", to_toml_literal(architecture))
+              if "capabilities" in flat:
+                  target_text = set_key_in_section(target_text, app_sec, "capabilities", to_toml_literal(flat["capabilities"]))
+          else:
+              target_text = set_key_in_section(target_text, "project", "architecture", to_toml_literal(architecture))
+
+          # 3. [build]: parameter stack & heap (tidak boleh masuk ke [application])
+          mem_defaults = {
+              "stack_size": flat.get("stack_size", 131072),
+              "heap_min": flat.get("heap_min", 1048576),
+              "heap_max": flat.get("heap_max", 67108864),
+          }
+          for key, val in mem_defaults.items():
+              sec = find_target_section(key, "build")
+              if sec == "application":
+                  sec = "build"
+              target_text = set_key_in_section(target_text, sec, key, to_toml_literal(val))
 
           target_path.write_text(target_text, encoding="utf-8")
 
