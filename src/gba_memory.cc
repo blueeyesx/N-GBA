@@ -109,7 +109,7 @@ namespace
 
     TBool IsAudioIoAddress(TUint32 aAddress)
     {
-        return aAddress >= 0x04000060u && aAddress <= 0x040000A7u;
+        return aAddress >= 0x04000060u && aAddress <= 0x0400009Fu;
     }
 
     TBool IsPpuIoAddress(TUint32 aAddress)
