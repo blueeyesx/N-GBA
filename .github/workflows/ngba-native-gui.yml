@@ -431,4 +431,82 @@ jobs:
 
       - name: Build N-GBA for Nokia E6
         shell: bash
-        
+        run: |
+          set -e
+
+          if ! symbian app build --project "$PROJECT"; then
+            echo "ERROR: symbian app build failed. Inspecting ELF segments if present:"
+            find "$PROJECT/.symbian" -maxdepth 7 -type f \( -name '*.elf' -o -name 'ngba_native_gui' \) -exec readelf -l {} + 2>/dev/null || true
+            exit 1
+          fi
+
+          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
+          if [ ! -s "$EXE" ]; then
+            EXE="$(find "$PROJECT/.symbian/build" -maxdepth 4 -type f -name '*.exe' | head -n 1)"
+          fi
+
+          if [ -z "$EXE" ] || [ ! -s "$EXE" ]; then
+            echo "ERROR: Executable not generated."
+            find "$PROJECT/.symbian" -maxdepth 7 -type f || true
+            exit 1
+          fi
+
+          echo "BUILT_EXE=$EXE" >> "$GITHUB_ENV"
+          echo "Executable generated: $EXE"
+          ls -lh "$EXE"
+
+      - name: Inspect E32 executable
+        shell: bash
+        run: |
+          set -e
+
+          symbian inspect --format e32 "$BUILT_EXE" \
+            | tee "$RUNNER_TEMP/ngba-e32-inspection.txt"
+
+      - name: Package SIS
+        shell: bash
+        run: |
+          set -e
+
+          OUT="$PROJECT/.symbian/package"
+          mkdir -p "$OUT"
+
+          symbian package \
+            --project "$PROJECT" \
+            --artifact "$BUILT_EXE" \
+            --output "$OUT"
+
+          SIS="$OUT/ngba_native_gui.sis"
+          if [ ! -s "$SIS" ]; then
+            SIS="$(find "$OUT" -maxdepth 3 -type f -name '*.sis' | head -n 1)"
+          fi
+
+          if [ -z "$SIS" ] || [ ! -s "$SIS" ]; then
+            echo "ERROR: SIS not generated."
+            find "$PROJECT/.symbian" -maxdepth 7 -type f || true
+            exit 1
+          fi
+
+          echo "BUILT_SIS=$SIS" >> "$GITHUB_ENV"
+          echo "SIS generated: $SIS"
+          ls -lh "$SIS"
+
+      - name: Inspect SIS
+        shell: bash
+        run: |
+          set -e
+
+          symbian inspect --format sis "$BUILT_SIS" \
+            | tee "$RUNNER_TEMP/ngba-sis-inspection.txt"
+
+      - name: Upload N-GBA Nokia E6 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv6
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/ngba_native_gui/.symbian/build/
+            ${{ runner.temp }}/ngba_native_gui/.symbian/package/
+            ${{ runner.temp }}/ngba-e32-inspection.txt
+            ${{ runner.temp }}/ngba-sis-inspection.txt
