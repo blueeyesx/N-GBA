@@ -369,7 +369,7 @@ jobs:
           grep -q 'NgbaAudioReadPcm' "$PROJECT/src/gba_audio.cc"
           grep -q 'CMdaAudioOutputStream' "$PROJECT/src/gba_audio_output.cc"
           grep -q 'NgbaAudioOutputStart' "$PROJECT/src/gba_audio_output.cc"
-grep -q 'NgbaAudioOutputShutdown' "$PROJECT/src/gba_audio_output.cc"
+          grep -q 'NgbaAudioOutputShutdown' "$PROJECT/src/gba_audio_output.cc"
           grep -q 'NgbaAudioWriteIo8' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
