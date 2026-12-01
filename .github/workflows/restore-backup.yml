@@ -55,9 +55,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Replace tracked project contents exactly with the ZIP contents.
-          # Keep Git's internal .git directory so this job can commit the restore.
-          rsync -a --delete --exclude='/.git/' "$BACKUP_SOURCE/" "$GITHUB_WORKSPACE/"
+          # Restore project files from the backup. Preserve workflow files because
+          # this GitHub Actions token cannot modify workflow definitions.
+          rsync -a --delete --exclude='/.git/' --exclude='/.github/workflows/***' "$BACKUP_SOURCE/" "$GITHUB_WORKSPACE/"
 
           git status --short
 
