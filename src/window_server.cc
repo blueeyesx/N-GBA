@@ -5,6 +5,7 @@
 #include "gba_memory.h"
 #include "gba_ppu.h"
 #include "gba_screen_view.h"
+#include "gba_audio_output.h"
 
 #include <e32base.h>
 #include <e32std.h>
@@ -1583,6 +1584,18 @@ void ActivateSelected(
                 successEntry.Append(loadedRomName);
                 LogMessage(successEntry);
 
+                // Audio is optional: failure must never prevent a ROM from running.
+                const TInt audioError = NgbaAudioOutputStart();
+                if (audioError == KErrNone) {
+                    LogMessage(_L("AUDIO OUTPUT START REQUESTED"));
+                }
+                else {
+                    TBuf<64> audioLog;
+                    audioLog.Copy(_L("AUDIO OUTPUT START FAILED: "));
+                    audioLog.AppendNum(audioError);
+                    LogMessage(audioLog);
+                }
+
                 if (timerReady) {
                     cpuActive = ETrue;
 
@@ -2418,6 +2431,10 @@ TInt RunWindowServer()
             }
         }
     }
+
+    // Stop the asynchronous MDA stream while the GUI active scheduler
+    // is still installed. Audio shutdown must not stop the GUI scheduler.
+    NgbaAudioOutputShutdown();
 
     NgbaScreenViewShutdown();
     NgbaReleaseRom();
