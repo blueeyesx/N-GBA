@@ -195,6 +195,25 @@ namespace
 
         left = left * psgScale * leftVolume * 64;
         right = right * psgScale * rightVolume * 64;
+
+        // Direct Sound FIFO A/B are signed 8-bit PCM sources.
+        // SOUNDCNT_H bits 2/3 select 50%/100% volume.
+        // Bits 8/9 route FIFO A to right/left; bits 12/13 route
+        // FIFO B to right/left. Timer and FIFO-reset bits are handled
+        // by the FIFO/timer paths and are deliberately not used here.
+        const TUint16 directControl = ReadReg16(0x22);
+        const TInt fifoAVolume = (directControl & 0x0004u) ? 2 : 1;
+        const TInt fifoBVolume = (directControl & 0x0008u) ? 2 : 1;
+
+        if (directControl & 0x0200u)
+            left += gFifoLastSample[0] * fifoAVolume * 64;
+        if (directControl & 0x0100u)
+            right += gFifoLastSample[0] * fifoAVolume * 64;
+        if (directControl & 0x2000u)
+            left += gFifoLastSample[1] * fifoBVolume * 64;
+        if (directControl & 0x1000u)
+            right += gFifoLastSample[1] * fifoBVolume * 64;
+
         if (left > 32767) left = 32767;
         if (left < -32768) left = -32768;
         if (right > 32767) right = 32767;
