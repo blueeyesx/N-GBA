@@ -160,8 +160,10 @@ namespace
     void PushSample(TInt left, TInt right)
     {
         const TInt next = (gWriteFrame + 1) & KRingMask;
+        // Single-producer/single-consumer ring: never modify the reader index
+        // from the emulation thread. Drop the newest sample on overflow.
         if (next == gReadFrame)
-            gReadFrame = (gReadFrame + 1) & KRingMask;
+            return;
         gPcm[gWriteFrame * 2] = static_cast<TInt16>(left);
         gPcm[gWriteFrame * 2 + 1] = static_cast<TInt16>(right);
         gWriteFrame = next;
@@ -203,8 +205,8 @@ void NgbaAudioReset()
     memset(gChannels, 0, sizeof(gChannels));
     for (TInt i = 0; i < 4; ++i)
         gChannels[i].noiseLfsr = 0x7FFFu;
-    gReadFrame = 0;
-    gWriteFrame = 0;
+    // Flush pending audio without changing the consumer-owned read index.
+    gWriteFrame = gReadFrame;
     gSamplePhase = 0;
     gFrameSequencer = 0;
     gFrameStep = 0;
