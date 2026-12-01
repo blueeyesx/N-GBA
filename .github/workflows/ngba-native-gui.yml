@@ -233,6 +233,7 @@ jobs:
 
           symbian_add_executable(
               ngba_native_gui
+              app.cc
               src/window_server.cc
               src/rom_loader.cc
               src/arm7tdmi.cc
@@ -303,6 +304,7 @@ jobs:
           set -e
 
           test -s "$PROJECT/app.cc"
+          grep -q 'int main' "$PROJECT/app.cc"
           test -s "$PROJECT/src/window_server.cc"
           test -s "$PROJECT/src/window_server.h"
           test -s "$PROJECT/src/rom_loader.h"
