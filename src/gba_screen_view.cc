@@ -9,6 +9,12 @@ namespace
     const TInt KScaledWidth = 640;
     const TInt KScaledHeight = 426;
 
+    // Peta koordinat sumber dihitung sekali saat inisialisasi.
+    // Ini mempertahankan skala bitmap 640x426 (2,67x) tanpa
+    // pembagian/perkalian koordinat pada setiap piksel setiap frame.
+    TUint8 gScaleX[KScaledWidth];
+    TUint8 gScaleY[KScaledHeight];
+
     TBool gOwnsFbsSession = EFalse;
     TInt gInitError = KErrNotReady;
 
@@ -222,13 +228,14 @@ namespace
         TUint8* base = reinterpret_cast<TUint8*>(gFrameBitmap->DataAddress());
         if (base == NULL) { gFrameBitmap->UnlockHeap(); return EFalse; }
         const TInt stride = gFrameBitmap->DataStride();
-        for (TInt y=0;y<KScaledHeight;++y) {
-            const TInt sy=(y*KGbaScreenHeight)/KScaledHeight;
-            const TUint16* src=source+sy*KGbaScreenWidth;
-            TUint32* dst=reinterpret_cast<TUint32*>(base+y*stride);
-            for(TInt x=0;x<KScaledWidth;++x) {
-                const TInt sx=(x*KGbaScreenWidth)/KScaledWidth;
-                dst[x]=gColorLut[src[sx]&0x7FFFu];
+        for (TInt y = 0; y < KScaledHeight; ++y) {
+            const TUint16* src =
+                source + gScaleY[y] * KGbaScreenWidth;
+            TUint32* dst =
+                reinterpret_cast<TUint32*>(base + y * stride);
+
+            for (TInt x = 0; x < KScaledWidth; ++x) {
+                dst[x] = gColorLut[src[gScaleX[x]] & 0x7FFFu];
             }
         }
         gFrameBitmap->UnlockHeap();
@@ -273,6 +280,20 @@ TInt NgbaScreenViewInitialize()
         const TUint32 r=(i&31u), g=((i>>5)&31u), b=((i>>10)&31u);
         const TUint32 r8=(r<<3)|(r>>2), g8=(g<<3)|(g>>2), b8=(b<<3)|(b>>2);
         gColorLut[i]=0xFF000000u|(r8<<16)|(g8<<8)|b8;
+    }
+
+    // Precompute nearest-neighbour mapping untuk bitmap 640x426.
+    // Rumus identik dengan pemetaan sebelumnya, jadi tidak mengubah
+    // rasio, posisi, atau hasil scaling gambar.
+    for (TInt x = 0; x < KScaledWidth; ++x) {
+        gScaleX[x] = static_cast<TUint8>(
+            (x * KGbaScreenWidth) / KScaledWidth
+        );
+    }
+    for (TInt y = 0; y < KScaledHeight; ++y) {
+        gScaleY[y] = static_cast<TUint8>(
+            (y * KGbaScreenHeight) / KScaledHeight
+        );
     }
 
     gFrameBitmap = new CFbsBitmap();
