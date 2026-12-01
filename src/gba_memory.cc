@@ -1,6 +1,7 @@
 
 #include "gba_memory.h"
 #include "gba_ppu.h"
+#include "gba_audio.h"
 
 #include <e32std.h>
 #include <f32file.h>
@@ -106,6 +107,11 @@ namespace
     TInt gRomSize = 0;
     TBool gReady = EFalse;
 
+    TBool IsAudioIoAddress(TUint32 aAddress)
+    {
+        return aAddress >= 0x04000060u && aAddress <= 0x040000A7u;
+    }
+
     TBool IsPpuIoAddress(TUint32 aAddress)
     {
         return (
@@ -146,6 +152,7 @@ namespace
         gFlashBank = 0;
         gEepromAddrBits = 14;
         gEepromReadAddr = 0;
+        NgbaAudioReset();
 
         // KEYINPUT: aktif-rendah, 0x03FF = tidak ada tombol ditekan.
         gIo[0x130] = 0xFF;
@@ -859,6 +866,9 @@ namespace
             if (IsPpuIoAddress(aAddress))
                 return NgbaPpuReadIo8(aAddress);
 
+            if (IsAudioIoAddress(aAddress))
+                return NgbaAudioReadIo8(aAddress);
+
             const TUint32 ioOffset = aAddress - KIoBase;
 
             // TMxCNT_L: baca nilai counter berjalan.
@@ -967,6 +977,12 @@ namespace
             if (IsPpuIoAddress(aAddress))
             {
                 NgbaPpuWriteIo8(aAddress, aValue);
+                return;
+            }
+
+            if (IsAudioIoAddress(aAddress))
+            {
+                NgbaAudioWriteIo8(aAddress, aValue);
                 return;
             }
 
