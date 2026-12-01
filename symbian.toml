@@ -1,6 +1,6 @@
 name = "ngba_native_gui"
 type = "app"
-uid3 = "0xE14E4742"
+uid3 = "0xF14E4742"
 architecture = "armv6"
 version = "0.1.0"
 vendor = "Stellar Dragon"
