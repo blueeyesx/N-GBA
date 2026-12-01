@@ -1,4 +1,4 @@
-name: N-GBA - Nokia E6 Native GUI (ARMv5T)
+name: N-GBA - Nokia E6 Native GUI (ARMv6)
 
 on:
   workflow_dispatch:
@@ -29,15 +29,15 @@ permissions:
 
 jobs:
   build:
-    name: Build Nokia E6 - Symbian Anna ARMv5T
+    name: Build Nokia E6 - Symbian Anna ARMv6
     runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: Nokia-E6-Symbian-Anna-ARMv5T
-            architecture: armv5t
+          - target: Nokia-E6-Symbian-Anna-ARMv6
+            architecture: armv6
             legacy: false
 
     steps:
@@ -484,7 +484,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv5T
+          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv6
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/ngba_native_gui/.symbian/build/
