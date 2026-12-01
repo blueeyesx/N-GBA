@@ -80,19 +80,19 @@ namespace
         c.enabled = ETrue;
         c.noiseLfsr = 0x7FFFu;
         c.envelopeVolume = (channel == 0)
-            ? ((gRegs[2] >> 4) & 15)
-            : (channel == 1 ? ((gRegs[10] >> 4) & 15)
-            : (channel == 3 ? ((gRegs[26] >> 4) & 15) : 0));
+            ? ((gRegs[3] >> 4) & 15)
+            : (channel == 1 ? ((gRegs[9] >> 4) & 15)
+            : (channel == 3 ? ((gRegs[25] >> 4) & 15) : 0));
         c.envelopeTimer = 0;
 
         if (channel == 0)
-            c.length = 64 - (gRegs[1] & 63);
+            c.length = 64 - (gRegs[2] & 63);
         else if (channel == 1)
-            c.length = 64 - (gRegs[9] & 63);
+            c.length = 64 - (gRegs[8] & 63);
         else if (channel == 2)
-            c.length = 256 - gRegs[16];
+            c.length = 256 - gRegs[18];
         else
-            c.length = 64 - (gRegs[25] & 63);
+            c.length = 64 - (gRegs[24] & 63);
 
         if (c.length <= 0) c.length = 1;
     }
@@ -123,7 +123,7 @@ namespace
             const TInt step = static_cast<TInt>((c.phase * 32u) / static_cast<TUint32>(period)) & 31;
             const TUint8 packed = gRegs[0x30 + (step >> 1)];
             const TInt nibble = (step & 1) ? (packed & 15) : (packed >> 4);
-            const TInt volumeCode = (gRegs[18] >> 5) & 3;
+            const TInt volumeCode = (gRegs[19] >> 5) & 3;
             if (volumeCode == 0) return 0;
             const TInt shift = volumeCode == 1 ? 0 : (volumeCode == 2 ? 1 : 2);
             sample = ((nibble >> shift) & 15) - 8;
@@ -283,7 +283,7 @@ void NgbaAudioTickCycles(TInt aCycles)
                 // Envelope clocks at 64 Hz (step 7).
                 if (step == 7 && (i == 0 || i == 1 || i == 3))
                 {
-                    const TInt envOffset = i == 0 ? 2 : (i == 1 ? 10 : 26);
+                    const TInt envOffset = i == 0 ? 3 : (i == 1 ? 9 : 25);
                     const TUint8 env = gRegs[envOffset];
                     const TInt period = (env & 7) == 0 ? 8 : (env & 7);
                     if (c.envelopeTimer > 0)
