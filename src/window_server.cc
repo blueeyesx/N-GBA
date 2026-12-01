@@ -1680,11 +1680,22 @@ void GoBack(
 
 TInt RunWindowServer()
 {
+    // Keep the existing Window Server request loop, but install an active
+    // scheduler so audio and other Symbian active objects can be dispatched
+    // explicitly with RunIfReady() after each kernel wake-up.
+    CActiveScheduler* scheduler = new CActiveScheduler;
+    if (scheduler == NULL) {
+        return KErrNoMemory;
+    }
+    CActiveScheduler::Install(scheduler);
+
     RWsSession session;
 
     TInt error = session.Connect();
 
     if (error != KErrNone) {
+        CActiveScheduler::Install(NULL);
+        delete scheduler;
         return error;
     }
 
@@ -1810,6 +1821,15 @@ TInt RunWindowServer()
 
                                 while (running) {
                                     User::WaitForAnyRequest();
+
+                                    // Dispatch completed Symbian active objects without
+                                    // replacing the stable Window Server event loop.
+                                    TInt activeError = KErrNone;
+                                    while (CActiveScheduler::RunIfReady(activeError)) {
+                                    }
+                                    if (activeError != KErrNone) {
+                                        LogMessage(_L("ACTIVE SCHEDULER CALLBACK ERROR"));
+                                    }
 
                                     // --------------------------------
                                     // EVENT INPUT
@@ -2405,6 +2425,9 @@ TInt RunWindowServer()
     LogMessage(_L("APPLICATION SHUTDOWN"));
 
     session.Close();
+
+    CActiveScheduler::Install(NULL);
+    delete scheduler;
     return error;
 }
 
