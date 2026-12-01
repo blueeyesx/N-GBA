@@ -1,5 +1,6 @@
 #include "gba_ppu.h"
 #include "gba_memory.h"
+#include "gba_audio.h"
 
 namespace
 {
@@ -151,16 +152,16 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
 
         if (status != ENgbaCpuOk)
         {
-            NgbaMemoryTickTimers(
-                static_cast<TInt>(aCpu.cycles - startCycles)
-            );
+            const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
+            NgbaMemoryTickTimers(elapsed);
+            NgbaAudioTickCycles(elapsed);
             return status;
         }
     }
 
-    NgbaMemoryTickTimers(
-        static_cast<TInt>(aCpu.cycles - startCycles)
-    );
+    const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
+    NgbaMemoryTickTimers(elapsed);
+    NgbaAudioTickCycles(elapsed);
 
     return ENgbaCpuOk;
 }
