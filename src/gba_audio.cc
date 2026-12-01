@@ -28,6 +28,7 @@ namespace
     volatile TInt gWriteFrame = 0;
     TUint32 gSamplePhase = 0;
     TUint32 gFrameSequencer = 0;
+    TInt gFrameStep = 0;
     TUint8 gDutyStep[4] = { 0, 1, 2, 3 };
     const TUint8 KDuty[4][8] =
     {
@@ -168,35 +169,31 @@ namespace
 
     void GenerateSample(TInt cycles)
     {
-        TInt mix = 0;
-        for (TInt i = 0; i < 4; ++i)
-        {
-            mix += ChannelSample(i);
-            AdvanceChannel(i, cycles);
-        }
-
         const TUint16 routing = ReadReg16(0x20);
-        const TInt master = (gRegs[0x20] & 3) == 0 ? 1 :
-            ((gRegs[0x20] & 3) == 1 ? 2 : 4);
-        const TInt volume = ((gRegs[0x22] & 3) == 0) ? 1 :
-            (((gRegs[0x22] & 3) == 1) ? 2 : 4);
+        const TInt psgCode = gRegs[0x22] & 3;
+        const TInt psgScale = psgCode == 0 ? 1 : (psgCode == 1 ? 2 : 4);
+        const TInt leftVolume = ((gRegs[0x20] >> 4) & 7) + 1;
+        const TInt rightVolume = (gRegs[0x20] & 7) + 1;
         TInt left = 0;
         TInt right = 0;
+
         for (TInt i = 0; i < 4; ++i)
         {
             const TInt v = ChannelSample(i);
             if (routing & (1u << (i + 4))) left += v;
             if (routing & (1u << i)) right += v;
         }
-        (void)mix;
-        (void)master;
-        left = left * volume * 180;
-        right = right * volume * 180;
+
+        left = left * psgScale * leftVolume * 64;
+        right = right * psgScale * rightVolume * 64;
         if (left > 32767) left = 32767;
         if (left < -32768) left = -32768;
         if (right > 32767) right = 32767;
         if (right < -32768) right = -32768;
         PushSample(left, right);
+
+        for (TInt channel = 0; channel < 4; ++channel)
+            AdvanceChannel(channel, cycles);
     }
 }
 
@@ -210,6 +207,7 @@ void NgbaAudioReset()
     gWriteFrame = 0;
     gSamplePhase = 0;
     gFrameSequencer = 0;
+    gFrameStep = 0;
 }
 
 TUint8 NgbaAudioReadIo8(TUint32 aAddress)
@@ -263,32 +261,40 @@ void NgbaAudioTickCycles(TInt aCycles)
         GenerateSample(sampleCycles);
 
         gFrameSequencer += static_cast<TUint32>(sampleCycles);
-        if (gFrameSequencer >= 65536u)
+        while (gFrameSequencer >= 32768u)
         {
-            gFrameSequencer -= 65536u;
+            gFrameSequencer -= 32768u;
+            const TInt step = gFrameStep++ & 7;
             for (TInt i = 0; i < 4; ++i)
             {
                 TChannel& c = gChannels[i];
                 if (!c.enabled) continue;
-                const TInt lengthOffset = i == 0 ? 1 : (i == 1 ? 9 : (i == 2 ? 16 : 25));
-                const TInt controlOffset = i == 0 ? 5 : (i == 1 ? 13 : (i == 2 ? 21 : 29));
-                if ((gRegs[controlOffset] & 0x40) && c.length > 0)
+                const TInt controlOffset =
+                    i == 0 ? 5 : (i == 1 ? 13 : (i == 2 ? 21 : 29));
+
+                // Length clocks at 256 Hz (sequencer steps 0, 2, 4, 6).
+                if ((step & 1) == 0 &&
+                    (gRegs[controlOffset] & 0x40) && c.length > 0)
                 {
                     --c.length;
                     if (c.length == 0) c.enabled = EFalse;
                 }
-                const TInt envOffset = i == 0 ? 2 : (i == 1 ? 10 : 26);
-                if ((i == 0 || i == 1 || i == 3) && c.envelopeTimer++ >= 7)
+
+                // Envelope clocks at 64 Hz (step 7).
+                if (step == 7 && (i == 0 || i == 1 || i == 3))
                 {
-                    c.envelopeTimer = 0;
+                    const TInt envOffset = i == 0 ? 2 : (i == 1 ? 10 : 26);
                     const TUint8 env = gRegs[envOffset];
-                    if (env & 8)
+                    const TInt period = env & 7;
+                    if (period != 0)
                     {
-                        if (c.envelopeVolume < 15) ++c.envelopeVolume;
+                        if (env & 8)
+                        {
+                            if (c.envelopeVolume < 15) ++c.envelopeVolume;
+                        }
+                        else if (c.envelopeVolume > 0) --c.envelopeVolume;
                     }
-                    else if (c.envelopeVolume > 0) --c.envelopeVolume;
                 }
-                (void)lengthOffset;
             }
         }
     }
