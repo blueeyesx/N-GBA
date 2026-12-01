@@ -268,6 +268,198 @@ jobs:
 
           echo "Symbian memcmp compatibility verified."
 
+      - name: Move large static BSS arrays to heap within 1 MiB E32 limit
+        shell: bash
+        run: |
+          set -e
+
+          python3 - "$PROJECT" <<'PY'
+          import ast
+          import operator
+          import pathlib
+          import re
+          import sys
+
+          project_dir = pathlib.Path(sys.argv[1])
+          src_dir = project_dir / "src"
+
+          all_files = [project_dir / "app.cc"] + sorted(src_dir.glob("*.h")) + sorted(src_dir.glob("*.cc"))
+          header_files = sorted(src_dir.glob("*.h"))
+          cc_files = sorted(src_dir.glob("*.cc"))
+
+          all_text = "\n".join(f.read_text(encoding="utf-8") for f in all_files if f.is_file())
+          header_text = "\n".join(f.read_text(encoding="utf-8") for f in header_files if f.is_file())
+
+          # Collect integer constants defined across headers and sources for size estimation
+          const_map = {}
+          for m in re.finditer(r"\b(?:constexpr|const)\s+(?:unsigned\s+|signed\s+)?(?:int|long|size_t|uint\d+_t|int\d+_t)\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", all_text):
+              const_map[m.group(1)] = m.group(2).strip()
+          for m in re.finditer(r"(?m)^\s*#define\s+([A-Za-z_]\w*)\s+([^\r\n/]+)", all_text):
+              const_map.setdefault(m.group(1), m.group(2).strip())
+
+          OPS = {
+              ast.Add: operator.add,
+              ast.Sub: operator.sub,
+              ast.Mult: operator.mul,
+              ast.FloorDiv: operator.floordiv,
+              ast.Div: operator.floordiv,
+              ast.LShift: operator.lshift,
+              ast.RShift: operator.rshift,
+              ast.BitOr: operator.or_,
+              ast.BitAnd: operator.and_,
+          }
+
+          def eval_const(expr, seen=None):
+              if seen is None:
+                  seen = set()
+              cleaned = re.sub(r"\b(\d+|0x[0-9a-fA-F]+)[uUlL]+\b", r"\1", expr.strip())
+              def _eval(node):
+                  if isinstance(node, ast.Expression):
+                      return _eval(node.body)
+                  if isinstance(node, ast.Constant) and isinstance(node.value, int):
+                      return int(node.value)
+                  if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd):
+                      return +_eval(node.operand)
+                  if isinstance(node, ast.BinOp) and type(node.op) in OPS:
+                      return OPS[type(node.op)](_eval(node.left), _eval(node.right))
+                  if isinstance(node, ast.Name):
+                      name = node.id
+                      if name in seen or name not in const_map:
+                          raise ValueError(name)
+                      return eval_const(const_map[name], seen | {name})
+                  raise ValueError(ast.dump(node))
+              return _eval(ast.parse(cleaned, mode="eval"))
+
+          def elem_size_guess(type_str):
+              t = " ".join(type_str.split())
+              if any(k in t for k in ("uint64_t", "int64_t", "double", "TUint64", "TInt64")):
+                  return 8
+              if any(k in t for k in ("uint32_t", "int32_t", "float", "TUint32", "TInt32", "unsigned int", "int")):
+                  return 4
+              if any(k in t for k in ("uint16_t", "int16_t", "short", "TUint16", "TInt16")):
+                  return 2
+              return 1
+
+          def strip_comments_and_strings(code):
+              pattern = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+              def repl(m):
+                  s = m.group(0)
+                  if s.startswith("//") or s.startswith("/*"):
+                      return re.sub(r"[^\n]", " ", s)
+                  return '""' if s.startswith('"') else "''"
+              return pattern.sub(repl, code)
+
+          decl_1d = re.compile(
+              r"(?m)^([ \t]*)(static\s+)?([A-Za-z_][\w:\s\*]*?)\s+([A-Za-z_]\w*)\s*\[\s*([^\[\];=\n]+?)\s*\]\s*;"
+          )
+          decl_2d = re.compile(
+              r"(?m)^([ \t]*)(static\s+)?([A-Za-z_][\w:\s\*]*?)\s+([A-Za-z_]\w*)\s*\[\s*([^\[\];=\n]+?)\s*\]\s*\[\s*([^\[\];=\n]+?)\s*\]\s*;"
+          )
+
+          candidates = []
+          for cc in cc_files:
+              raw = cc.read_text(encoding="utf-8")
+              sanitized = strip_comments_and_strings(raw)
+
+              # Build line-to-brace-depth map (ignoring namespace blocks)
+              depth = 0
+              ns_pending = False
+              line_depth = {}
+              for lineno, line in enumerate(sanitized.splitlines(), 1):
+                  line_depth[lineno] = depth
+                  if re.search(r"\bnamespace\b", line):
+                      ns_pending = True
+                  for ch in line:
+                      if ch == "{":
+                          if ns_pending:
+                              ns_pending = False
+                          else:
+                              depth += 1
+                      elif ch == "}":
+                          if depth > 0:
+                              depth -= 1
+
+              for dims, regex in ((2, decl_2d), (1, decl_1d)):
+                  for m in regex.finditer(sanitized):
+                      lineno = sanitized.count("\n", 0, m.start()) + 1
+                      if line_depth.get(lineno, 1) != 0:
+                          continue
+                      is_static = bool(m.group(2))
+                      base_type = " ".join(m.group(3).split())
+                      name = m.group(4)
+
+                      if any(bad in base_type.split() for bad in ("const", "constexpr", "extern", "typedef", "return", "friend", "struct", "class", "enum")):
+                          continue
+                      if not is_static and re.search(rf"\b{re.escape(name)}\b", header_text):
+                          continue
+                      if re.search(rf"(?:\.|->)\s*{re.escape(name)}\b", all_text):
+                          continue
+
+                      try:
+                          if dims == 1:
+                              d1 = m.group(5).strip()
+                              count = eval_const(d1)
+                              dims_tuple = (d1,)
+                          else:
+                              d1, d2 = m.group(5).strip(), m.group(6).strip()
+                              count = eval_const(d1) * eval_const(d2)
+                              dims_tuple = (d1, d2)
+                      except Exception:
+                          continue
+
+                      est_bytes = count * elem_size_guess(base_type)
+                      if est_bytes >= 16384:
+                          candidates.append((est_bytes, cc, m.start(), m.end(), m.group(1), is_static, base_type, name, dims_tuple))
+
+          candidates.sort(key=lambda item: item[0], reverse=True)
+
+          # Move largest static buffers to heap until at least 768 KiB is freed from .bss
+          selected_by_file = {}
+          freed_bytes = 0
+          for item in candidates:
+              est_bytes, cc, start, end, indent, is_static, base_type, name, dims_tuple = item
+              selected_by_file.setdefault(cc, []).append(item)
+              freed_bytes += est_bytes
+              print(f"Heap-allocating {cc.name}:{name} (~{est_bytes // 1024} KiB)")
+              if freed_bytes >= 768 * 1024:
+                  break
+
+          for cc, items in selected_by_file.items():
+              text = cc.read_text(encoding="utf-8")
+              # Replace definitions from bottom to top to preserve offsets
+              for est_bytes, _, start, end, indent, is_static, base_type, name, dims_tuple in sorted(items, key=lambda x: x[2], reverse=True):
+                  if len(dims_tuple) == 1:
+                      d1 = dims_tuple[0]
+                      sizeof_expr = f"(({d1}) * sizeof({base_type}))"
+                      replacement = (
+                          f"{indent}static {base_type}* ngba_heap_{name}() {{\n"
+                          f"{indent}    static {base_type}* p = new {base_type}[{d1}]();\n"
+                          f"{indent}    return p;\n"
+                          f"{indent}}}\n"
+                          f"{indent}#define {name} (ngba_heap_{name}())"
+                      )
+                  else:
+                      d1, d2 = dims_tuple
+                      row_type = f"ngba_row_{name}_t"
+                      sizeof_expr = f"(({d1}) * sizeof({row_type}))"
+                      replacement = (
+                          f"{indent}typedef {base_type} {row_type}[{d2}];\n"
+                          f"{indent}static {row_type}* ngba_heap_{name}() {{\n"
+                          f"{indent}    static {row_type}* p = new {row_type}[{d1}]();\n"
+                          f"{indent}    return p;\n"
+                          f"{indent}}}\n"
+                          f"{indent}#define {name} (ngba_heap_{name}())"
+                      )
+
+                  text = text[:start] + replacement + text[end:]
+                  text = re.sub(rf"\bsizeof\s*\(\s*{re.escape(name)}\s*\)", sizeof_expr, text)
+                  text = re.sub(rf"\bsizeof\s+{re.escape(name)}\b", sizeof_expr, text)
+
+              cc.write_text(text, encoding="utf-8")
+
+          print(f"Total static BSS moved to heap: ~{freed_bytes // 1024} KiB.")
+          PY
+
       - name: Configure CMake
         shell: bash
         run: |
@@ -434,8 +626,12 @@ jobs:
           set -e
 
           if ! symbian app build --project "$PROJECT"; then
-            echo "ERROR: symbian app build failed. Inspecting ELF segments if present:"
-            find "$PROJECT/.symbian" -maxdepth 7 -type f \( -name '*.elf' -o -name 'ngba_native_gui' \) -exec readelf -l {} + 2>/dev/null || true
+            echo "ERROR: symbian app build failed. Inspecting ELF segments and largest symbols:"
+            ELF="$(find "$PROJECT/.symbian" -maxdepth 7 -type f \( -name '*.elf' -o -name 'ngba_native_gui' \) | head -n 1)"
+            if [ -n "$ELF" ]; then
+              readelf -l "$ELF" || true
+              nm --size-sort --reverse-sort "$ELF" | head -n 30 || true
+            fi
             exit 1
           fi
 
