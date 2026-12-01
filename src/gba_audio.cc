@@ -255,6 +255,20 @@ void NgbaAudioWriteIo8(TUint32 aAddress, TUint8 aValue)
     }
 
     gRegs[offset] = aValue;
+    if (offset == 0x23)
+    {
+        if (aValue & 0x08)
+        {
+            gFifoRead[0] = gFifoWrite[0] = gFifoCount[0] = 0;
+            gFifoLastSample[0] = 0;
+        }
+        if (aValue & 0x80)
+        {
+            gFifoRead[1] = gFifoWrite[1] = gFifoCount[1] = 0;
+            gFifoLastSample[1] = 0;
+        }
+        gRegs[offset] &= 0x77;
+    }
     if (offset == 0x05 && (aValue & 0x80)) Trigger(0);
     else if (offset == 0x0D && (aValue & 0x80)) Trigger(1);
     else if (offset == 0x15 && (aValue & 0x80)) Trigger(2);
