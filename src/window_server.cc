@@ -33,6 +33,10 @@ TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
+TTime gFpsWindowStart;
+TInt gFpsWindowFrames = 0;
+TInt gCurrentFps = 0;
+TBool gFpsReady = EFalse;
 
 // Pemetaan scan code keyboard Nokia (E6 QWERTY / D-pad) ke tombol GBA.
 TUint16 GameKeyFromScanCode(TInt aScanCode)
@@ -58,9 +62,28 @@ TUint16 GameKeyFromScanCode(TInt aScanCode)
 // Status satu baris di bawah layar game (frame, PC, DISPCNT).
 void UpdateGameStatus(const TNgbaCpuState& aCpu)
 {
+    TTime now;
+    now.UniversalTime();
+    if (!gFpsReady) {
+        gFpsWindowStart = now;
+        gFpsWindowFrames = 0;
+        gFpsReady = ETrue;
+    }
+    ++gFpsWindowFrames;
+    const TInt64 fpsElapsed = now.MicroSecondsFrom(gFpsWindowStart).Int64();
+    if (fpsElapsed >= 1000000) {
+        gCurrentFps = static_cast<TInt>(
+            (static_cast<TInt64>(gFpsWindowFrames) * 1000000) / fpsElapsed
+        );
+        gFpsWindowFrames = 0;
+        gFpsWindowStart = now;
+    }
+
     TBuf<64> text;
 
-    text.Copy(_L("F:"));
+    text.Copy(_L("FPS:"));
+    text.AppendNum(gCurrentFps);
+    text.Append(_L(" F:"));
     text.AppendNum(static_cast<TInt>(gFrameCount));
     text.Append(_L(" PC:"));
     text.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
@@ -2277,7 +2300,10 @@ TInt RunWindowServer()
                                                       // Perbarui tampilan framebuffer
                                                       // (kecuali frame yang dilewati).
                                                       if (drawThisFrame) {
-                                                          window.Invalidate();
+                                                          // Frame baru hanya meminta redraw area game.
+                                                          window.Invalidate(
+                                                              NgbaScreenViewGameRect(size)
+                                                          );
                                                       }
                                                    }
                                                 }
