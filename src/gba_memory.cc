@@ -982,6 +982,8 @@ namespace
 
             if (IsAudioIoAddress(aAddress))
             {
+                const TUint32 audioOffset = aAddress - KIoBase;
+                gIo[audioOffset] = aValue;
                 NgbaAudioWriteIo8(aAddress, aValue);
                 return;
             }
@@ -1235,6 +1237,7 @@ void NgbaMemoryRegisterRamReset(TUint32 aFlags)
             &gIo[0x060],
             0x48
         );
+        NgbaAudioReset();
     }
 
     if (aFlags & (1u << 7))
