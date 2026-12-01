@@ -561,6 +561,20 @@ jobs:
               else:
                   flat[k] = v
 
+          uid_raw = flat.get("uid3")
+          valid_experimental_uid = False
+          if isinstance(uid_raw, int):
+              valid_experimental_uid = 0xF0000000 <= uid_raw <= 0xFFFFFFFF
+          elif isinstance(uid_raw, str):
+              try:
+                  uid_val = int(uid_raw.strip(), 0)
+                  valid_experimental_uid = 0xF0000000 <= uid_val <= 0xFFFFFFFF
+              except ValueError:
+                  valid_experimental_uid = False
+
+          if not valid_experimental_uid:
+              flat.pop("uid3", None)
+
           flat["architecture"] = architecture
           flat.setdefault("stack_size", 131072)
           flat.setdefault("heap_min", 1048576)
