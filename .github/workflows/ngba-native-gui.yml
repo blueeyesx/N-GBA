@@ -16,6 +16,8 @@ on:
       - "src/gba_memory.h"
       - "src/gba_audio.cc"
       - "src/gba_audio.h"
+      - "src/gba_audio_output.cc"
+      - "src/gba_audio_output.h"
       - "src/gba_ppu.cc"
       - "src/gba_ppu.h"
       - "src/gba_screen_view.cc"
@@ -94,6 +96,8 @@ jobs:
             src/gba_memory.h \
             src/gba_audio.cc \
             src/gba_audio.h \
+            src/gba_audio_output.cc \
+            src/gba_audio_output.h \
             src/gba_ppu.cc \
             src/gba_ppu.h \
             src/gba_screen_view.h \
@@ -169,6 +173,15 @@ jobs:
 
           cp src/gba_audio.cc \
             "$PROJECT/src/gba_audio.cc"
+
+          cp src/gba_audio_output.h \
+            "$PROJECT/src/gba_audio_output.h"
+
+          cp src/gba_audio_output.h \
+            "$PROJECT/gba_audio_output.h"
+
+          cp src/gba_audio_output.cc \
+            "$PROJECT/src/gba_audio_output.cc"
 
           cp src/gba_ppu.h \
             "$PROJECT/src/gba_ppu.h"
@@ -252,6 +265,7 @@ jobs:
               src/arm7tdmi.cc
               src/gba_memory.cc
               src/gba_audio.cc
+              src/gba_audio_output.cc
               src/gba_ppu.cc
               src/gba_screen_view.cc
               src/cpu_selftest.cc
@@ -271,7 +285,7 @@ jobs:
 
           symbian_enable_native_leaves(
               ngba_native_gui
-              SOURCES app.cc
+              SOURCES src/gba_audio_output.cc
           )
 
           target_compile_options(
@@ -335,6 +349,8 @@ jobs:
           test -s "$PROJECT/src/gba_memory.cc"
           test -s "$PROJECT/src/gba_audio.h"
           test -s "$PROJECT/src/gba_audio.cc"
+          test -s "$PROJECT/src/gba_audio_output.h"
+          test -s "$PROJECT/src/gba_audio_output.cc"
           test -s "$PROJECT/src/gba_ppu.h"
           test -s "$PROJECT/src/gba_ppu.cc"
           test -s "$PROJECT/src/gba_screen_view.h"
@@ -351,6 +367,8 @@ jobs:
           grep -q 'NgbaMemoryWrite32' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaAudioTickCycles' "$PROJECT/src/gba_audio.cc"
           grep -q 'NgbaAudioReadPcm' "$PROJECT/src/gba_audio.cc"
+          grep -q 'CMdaAudioOutputStream' "$PROJECT/src/gba_audio_output.cc"
+          grep -q 'NgbaAudioOutputThread' "$PROJECT/src/gba_audio_output.cc"
           grep -q 'NgbaAudioWriteIo8' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
