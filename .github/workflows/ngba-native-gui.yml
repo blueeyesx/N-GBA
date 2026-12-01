@@ -340,26 +340,33 @@ jobs:
                   return 2
               return 1
 
-          def strip_comments_and_strings(code):
-              pattern = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+          def strip_comments_and_strings_keep_len(code):
+              pattern = re.compile(
+                  r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n]){1,4}\'',
+                  re.DOTALL,
+              )
               def repl(m):
                   s = m.group(0)
-                  if s.startswith("//") or s.startswith("/*"):
-                      return re.sub(r"[^\n]", " ", s)
-                  return '""' if s.startswith('"') else "''"
-              return pattern.sub(repl, code)
+                  if s.startswith('"'):
+                      return '"' + (' ' * (len(s) - 2)) + '"'
+                  if s.startswith("'"):
+                      return "'" + (' ' * (len(s) - 2)) + "'"
+                  return re.sub(r"[^\n]", " ", s)
+              out = pattern.sub(repl, code)
+              assert len(out) == len(code), "Sanitized text length mismatch"
+              return out
 
           decl_1d = re.compile(
-              r"(?m)^([ \t]*)(static\s+)?([A-Za-z_][\w:\s\*]*?)\s+([A-Za-z_]\w*)\s*\[\s*([^\[\];=\n]+?)\s*\]\s*;"
+              r"(?m)^([ \t]*)(static[ \t]+)?([A-Za-z_][\w: \t\*]*?)[ \t]+([A-Za-z_]\w*)[ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\](?:[ \t]*=[ \t]*\{[ \t]*0?[ \t]*\})?[ \t]*;"
           )
           decl_2d = re.compile(
-              r"(?m)^([ \t]*)(static\s+)?([A-Za-z_][\w:\s\*]*?)\s+([A-Za-z_]\w*)\s*\[\s*([^\[\];=\n]+?)\s*\]\s*\[\s*([^\[\];=\n]+?)\s*\]\s*;"
+              r"(?m)^([ \t]*)(static[ \t]+)?([A-Za-z_][\w: \t\*]*?)[ \t]+([A-Za-z_]\w*)[ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\][ \t]*\[[ \t]*([^\[\];=\n]+?)[ \t]*\](?:[ \t]*=[ \t]*\{[ \t]*0?[ \t]*\})?[ \t]*;"
           )
 
           candidates = []
           for cc in cc_files:
               raw = cc.read_text(encoding="utf-8")
-              sanitized = strip_comments_and_strings(raw)
+              sanitized = strip_comments_and_strings_keep_len(raw)
 
               # Build line-to-brace-depth map (ignoring namespace blocks)
               depth = 0
@@ -393,6 +400,8 @@ jobs:
                       if not is_static and re.search(rf"\b{re.escape(name)}\b", header_text):
                           continue
                       if re.search(rf"(?:\.|->)\s*{re.escape(name)}\b", all_text):
+                          continue
+                      if re.search(rf"\b(?:std::(?:size|begin|end)|ARRAY_SIZE)\s*\(\s*{re.escape(name)}\s*\)", all_text):
                           continue
 
                       try:
@@ -428,6 +437,8 @@ jobs:
               text = cc.read_text(encoding="utf-8")
               # Replace definitions from bottom to top to preserve offsets
               for est_bytes, _, start, end, indent, is_static, base_type, name, dims_tuple in sorted(items, key=lambda x: x[2], reverse=True):
+                  original_stmt = text[start:end]
+                  assert "\n" not in original_stmt and original_stmt.endswith(";"), f"Unexpected match span: {original_stmt!r}"
                   if len(dims_tuple) == 1:
                       d1 = dims_tuple[0]
                       sizeof_expr = f"(({d1}) * sizeof({base_type}))"
