@@ -326,8 +326,7 @@ jobs:
           target_link_options(
               ngba_native_gui
               PRIVATE
-              -Wl,-z,norelro
-              -Wl,-z,noseparate-code
+              "SHELL:-z norelro"
           )
           CMAKE
 
