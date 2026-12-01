@@ -5,7 +5,7 @@
 namespace
 {
     CFbsBitmap* gFrameBitmap = NULL;
-    TUint32 gColorLut[32768];
+    TUint32* gColorLut = NULL;
     const TInt KScaledWidth = 640;
     const TInt KScaledHeight = 426;
 
@@ -261,6 +261,14 @@ TInt NgbaScreenViewInitialize()
         gOwnsFbsSession = ETrue;
     }
 
+    // LUT dialokasikan dari heap agar tidak memperbesar segmen RW statis
+    // yang dibatasi oleh toolchain Symbian.
+    gColorLut = static_cast<TUint32*>(User::Alloc(32768 * sizeof(TUint32)));
+    if (gColorLut == NULL) {
+        gInitError = KErrNoMemory;
+        return KErrNoMemory;
+    }
+
     for (TInt i=0;i<32768;++i) {
         const TUint32 r=(i&31u), g=((i>>5)&31u), b=((i>>10)&31u);
         const TUint32 r8=(r<<3)|(r>>2), g8=(g<<3)|(g>>2), b8=(b<<3)|(b>>2);
@@ -271,6 +279,8 @@ TInt NgbaScreenViewInitialize()
 
     if (gFrameBitmap == NULL)
     {
+        User::Free(gColorLut);
+        gColorLut = NULL;
         gInitError = KErrNoMemory;
         return KErrNoMemory;
     }
@@ -284,6 +294,8 @@ TInt NgbaScreenViewInitialize()
     {
         delete gFrameBitmap;
         gFrameBitmap = NULL;
+        User::Free(gColorLut);
+        gColorLut = NULL;
         gInitError = error;
         return error;
     }
@@ -296,6 +308,8 @@ void NgbaScreenViewShutdown()
 {
     delete gFrameBitmap;
     gFrameBitmap = NULL;
+    User::Free(gColorLut);
+    gColorLut = NULL;
 
     if (gOwnsFbsSession)
     {
