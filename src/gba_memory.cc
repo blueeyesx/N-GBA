@@ -744,6 +744,36 @@ namespace
         }
     }
 
+    // Direct Sound FIFO requests use DMA1 (A) and DMA2 (B), timing=3.
+    // Each request transfers exactly four words and keeps the destination fixed.
+    void RunAudioFifoDma(TInt aFifo)
+    {
+        if (aFifo < 0 || aFifo > 1 || !NgbaAudioFifoNeedsDma(aFifo))
+            return;
+
+        const TInt channel = aFifo + 1;
+        const TInt base = 0xB0 + channel * 12;
+        if (!gDmaEnabled[channel])
+            return;
+
+        const TUint16 ctrl = IoU16(base + 10);
+        const TInt timing = (ctrl >> 12) & 3;
+        const TUint32 expectedDst = aFifo == 0 ? 0x040000A0u : 0x040000A4u;
+        if (timing != 3 || gDmaDst[channel] != expectedDst)
+            return;
+
+        TUint32 src = gDmaSrc[channel] & ~3u;
+        for (TInt n = 0; n < 4; ++n)
+        {
+            NgbaAudioFifoDmaWrite32(aFifo, NgbaMemoryRead32(src));
+            src += 4;
+        }
+        gDmaSrc[channel] = src;
+
+        if (ctrl & (1u << 14))
+            NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (8 + channel)));
+    }
+
     // Dipanggil saat byte tertinggi DMAxCNT_H ditulis (bit 15 = enable).
     void OnDmaControlWrite(TInt aChannel)
     {
@@ -1555,55 +1585,55 @@ void NgbaMemoryTickTimers(TInt aCycles)
     if (!gReady || aCycles <= 0)
         return;
 
-    TBool overflowed = EFalse;
+    TUint32 overflowCount[4] = { 0, 0, 0, 0 };
 
     for (TInt i = 0; i < 4; ++i)
     {
         if (!gTimerEnabled[i])
-        {
-            overflowed = EFalse;
             continue;
-        }
 
         const TInt base = 0x100 + i * 4;
         const TUint16 control = IoU16(base + 2);
-
         TUint32 ticks = 0;
 
         if (i > 0 && (control & 0x0004u) != 0)
-        {
-            // Cascade: naik 1 setiap timer sebelumnya overflow.
-            ticks = overflowed ? 1u : 0u;
-        }
+            ticks = overflowCount[i - 1];
         else
         {
-            const TUint32 div = static_cast<TUint32>(KTimerDiv[control & 3u]);
+            const TUint32 div =
+                static_cast<TUint32>(KTimerDiv[control & 3u]);
             gTimerFrac[i] += static_cast<TUint32>(aCycles);
             ticks = gTimerFrac[i] / div;
             gTimerFrac[i] -= ticks * div;
         }
 
-        overflowed = EFalse;
-
         if (ticks == 0)
             continue;
 
-        TUint32 counter = gTimerCounter[i] + ticks;
+        const TUint32 reload = IoU16(base);
+        const TUint32 period = 0x10000u - reload;
+        const TUint32 untilFirst = 0x10000u - gTimerCounter[i];
 
-        if (counter >= 0x10000u)
+        if (ticks >= untilFirst)
         {
-            const TUint32 reload = IoU16(base);
-            const TUint32 period = 0x10000u - reload;
-
-            overflowed = ETrue;
+            overflowCount[i] = 1u + ((ticks - untilFirst) / period);
+            gTimerCounter[i] = reload + ((ticks - untilFirst) % period);
 
             if (control & 0x0040u)
                 NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (3 + i)));
 
-            counter = reload + ((counter - 0x10000u) % period);
+            if (i <= 1)
+            {
+                for (TUint32 n = 0; n < overflowCount[i]; ++n)
+                {
+                    NgbaAudioTimerOverflow(i);
+                    RunAudioFifoDma(0);
+                    RunAudioFifoDma(1);
+                }
+            }
         }
-
-        gTimerCounter[i] = counter;
+        else
+            gTimerCounter[i] += ticks;
     }
 }
 
