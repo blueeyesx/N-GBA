@@ -71,3 +71,43 @@ LZ77 dan RLE).
 - Audit tambahan terhadap nilai referensi (tests/host_core/audit.cpp):
   Div, DivArm, Sqrt, ArcTan2, BitUnPack, Diff8, mode 3/4, sprite, alpha blend
   semuanya benar. Bug CpuSet adalah satu-satunya selisih yang ditemukan.
+
+## Pembaruan 5: Pokemon (Emerald / FireRed) masih putih
+Catatan penting: Pokemon SENGAJA membuat backdrop putih saat boot
+(`*(vu16*)BG_PLTT = RGB_WHITE`), jadi putih terus berarti game belum lolos
+tahap inisialisasi (bukan sekadar forced blank).
+
+- RegisterRamReset (SWI 1) menghapus SELURUH IWRAM, padahal BIOS asli menyisakan
+  512 byte terakhir (0x03007E00-0x03007FFF: vektor IRQ, flag BIOS, stack).
+  Sekarang dipertahankan. Flag register juga me-reset status DMA/timer internal
+  dan mengatur DISPCNT=0x0080 serta matriks affine BG2/BG3 seperti BIOS.
+- Tipe Flash dari game_config.ini (Pokemon: 128 KB) kini dipakai langsung.
+- Log kini berisi cuplikan keadaan emulator pada frame 30, 120, 400, 1500 dan
+  saat keluar game: baris "SNAP", "SNAP2", "SNAP3" (PC, CPSR, DISPCNT, DISPSTAT,
+  IE/IF/IME, vektor IRQ, SP/LR, timer, DMA, tipe save).
+
+Cara membantu: jalankan Pokemon sekitar 1-2 menit, tekan MENU (keluar game),
+lalu kirim file log. Baris SNAP menunjukkan apakah game macet di loop, menunggu
+IRQ, atau hanya lambat.
+
+## Pembaruan 6: diuji dengan ROM Pokemon Emerald asli
+Emulator (inti CPU/PPU/DMA/timer/Flash) dijalankan di PC dengan ROM Pokemon
+Emerald 16 MB, lewat jalur RAM maupun jalur file (cache ROM) yang dipakai di
+ponsel. Hasilnya identik dan benar: Flash 128K terdeteksi otomatis, layar putih
+~170 frame (memang begitu pada Pokemon), lalu logo Game Freak, intro, layar
+judul, dan pidato Prof. Birch tampil dengan teks dan sprite benar.
+Artinya "putih terus" di ponsel hampir pasti karena KECEPATAN: Pokemon butuh
+sekitar 190 frame sebelum gambar pertama, dan ponsel yang lambat membuat masa
+putih itu terasa sangat lama.
+
+Optimasi kecepatan (PC: 269 fps -> 417 fps pada 240 frame pertama Pokemon):
+- cek Ready/Halt/IRQ per instruksi kini inline (tanpa pemanggilan fungsi)
+- jalur baca ROM/RAM 16/32-bit lebih langsung
+- konversi warna dengan tabel LUT, bitmap 2x siap pakai + BitBlt (tanpa stretch)
+- redraw parsial: tiap frame hanya area game digambar ulang; tombol/status
+  tiap ~15 frame atau saat tombol berubah
+- fungsi memset/memcmp/memmove diganti Mem:: Symbian (menghindari error build)
+
+Tampilan status kini memuat FPS (frame per detik nyata). Kirim angka FPS itu
+agar kecepatan di E6 bisa dinilai. File gba_bios.bin tidak dipakai (emulator
+memakai BIOS HLE) dan tidak disertakan di zip.
