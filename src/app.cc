@@ -1,24 +1,9 @@
-#include <thread>
-
 #include "window_server.h"
-#include "gba_audio_output.h"
 
+// Keep the Symbian GUI entry point on the process main thread.
+// The MDA audio worker is temporarily not started until its Symbian
+// thread lifecycle is implemented without std::thread.
 int main()
 {
-    int result = 0;
-
-    std::thread audioThread([]() {
-        NgbaAudioOutputThread();
-    });
-
-    std::thread windowServerThread([&result]() {
-        result = GuiWindowServerMain();
-    });
-
-    windowServerThread.join();
-
-    NgbaAudioOutputRequestStop();
-    audioThread.join();
-
-    return result;
+    return GuiWindowServerMain();
 }
