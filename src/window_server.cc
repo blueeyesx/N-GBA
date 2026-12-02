@@ -1566,9 +1566,28 @@ void ActivateSelected(
             LogMessage(saveError == KErrNone
                 ? _L("CPU EXECUTION MODE SAVED")
                 : _L("CPU EXECUTION MODE SAVE FAILED"));
-            message = saveError == KErrNone
-                ? (indonesian ? "MODE CPU TERSIMPAN" : "CPU MODE SAVED")
-                : (indonesian ? "GAGAL SIMPAN MODE CPU" : "CPU MODE SAVE FAILED");
+            if (saveError != KErrNone) {
+                message = indonesian
+                    ? "GAGAL SIMPAN MODE CPU"
+                    : "CPU MODE SAVE FAILED";
+            }
+            else if (cpuMode == ECpuInterpreter) {
+                message = indonesian
+                    ? "MODE INTERPRETER TERSIMPAN"
+                    : "INTERPRETER MODE SAVED";
+            }
+            else {
+                // Backend Dynarec belum mengeksekusi blok native;
+                // Interpreter tetap menjadi jalur CPU yang aman.
+                message = indonesian
+                    ? "DYNAREC BELUM AKTIF - INTERPRETER"
+                    : "DYNAREC NOT ACTIVE - INTERPRETER";
+            }
+
+            TBuf<64> cpuModeLog;
+            cpuModeLog.Copy(_L("CPU MODE PREFERENCE: "));
+            cpuModeLog.AppendNum(cpuMode);
+            LogMessage(cpuModeLog);
         }
         else {
             page = ESettingsPage;
