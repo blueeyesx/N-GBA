@@ -1659,8 +1659,16 @@ TInt NgbaDynarecRunCodeCacheSelfTests()
 {
     CNgbaDynarecCodeCache cache;
 
-    if (cache.Create(16) != KErrNone)
+    const TInt createError = cache.Create(16);
+    if (createError == KErrNotSupported ||
+        createError == KErrNoMemory ||
+        createError == KErrPermissionDenied)
+    {
+        // Code cache is optional; keep the Interpreter available.
         return KErrNotSupported;
+    }
+    if (createError != KErrNone)
+        return createError;
 
     if (cache.Capacity() != 16 || cache.Used() != 0)
         return KErrCorrupt;
