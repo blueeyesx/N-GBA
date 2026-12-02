@@ -30,7 +30,8 @@ jobs:
           git ls-files -z | xargs -0 -r git rm -f
           cp -a "$SOURCE_DIR"/. .
           rm -f ./*.zip
-          rm -f ".github/workflows/extract-n gba-v6.yml"
+          # Preserve existing workflow files: this GitHub connection cannot push workflow-file changes.
+          git checkout HEAD -- .github/workflows/ngba-native-gui.yml
           git add -A
           if git diff --cached --quiet; then
             echo "No extracted changes to commit."
