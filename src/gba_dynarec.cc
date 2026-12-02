@@ -206,6 +206,140 @@ TInt NgbaDynarecDecodeArm(
     return ENgbaArmIrSupported;
 }
 
+TBool NgbaDynarecEvaluateOperand2(
+    TUint32 aInstruction,
+    const TUint32* aRegisters,
+    TBool aCarryIn,
+    TUint32& aResult,
+    TBool& aCarryOut
+)
+{
+    if (aRegisters == NULL)
+        return EFalse;
+
+    aCarryOut = aCarryIn;
+
+    // Immediate operand: imm8 rotated right by an even number of bits.
+    if (aInstruction & (1u << 25))
+    {
+        const TUint32 immediate = aInstruction & 0xFFu;
+        const TInt rotate = static_cast<TInt>(
+            ((aInstruction >> 8) & 15u) * 2u
+        );
+
+        if (rotate == 0)
+        {
+            aResult = immediate;
+            return ETrue;
+        }
+
+        aResult = (immediate >> rotate) |
+                  (immediate << (32 - rotate));
+        aCarryOut = (aResult & 0x80000000u) != 0;
+        return ETrue;
+    }
+
+    // Register operand with an immediate shift. Register-specified
+    // shifts and Rm=PC are deliberately left to the interpreter.
+    if (aInstruction & (1u << 4))
+        return EFalse;
+
+    const TInt rm = static_cast<TInt>(aInstruction & 15u);
+    if (rm == 15)
+        return EFalse;
+
+    const TUint32 value = aRegisters[rm];
+    const TInt shiftType = static_cast<TInt>((aInstruction >> 5) & 3u);
+    const TInt amount = static_cast<TInt>((aInstruction >> 7) & 31u);
+
+    if (amount == 0)
+    {
+        switch (shiftType)
+        {
+        case 0: // LSL #0: no shift.
+            aResult = value;
+            return ETrue;
+
+        case 1: // LSR #0 means LSR #32.
+            aResult = 0;
+            aCarryOut = (value & 0x80000000u) != 0;
+            return ETrue;
+
+        case 2: // ASR #0 means ASR #32.
+            aCarryOut = (value & 0x80000000u) != 0;
+            aResult = aCarryOut ? 0xFFFFFFFFu : 0u;
+            return ETrue;
+
+        default: // ROR #0 is RRX.
+            aResult = (aCarryIn ? 0x80000000u : 0u) | (value >> 1);
+            aCarryOut = (value & 1u) != 0;
+            return ETrue;
+        }
+    }
+
+    switch (shiftType)
+    {
+    case 0: // LSL
+        if (amount < 32)
+        {
+            aResult = value << amount;
+            aCarryOut = ((value >> (32 - amount)) & 1u) != 0;
+        }
+        else if (amount == 32)
+        {
+            aResult = 0;
+            aCarryOut = (value & 1u) != 0;
+        }
+        else
+        {
+            aResult = 0;
+            aCarryOut = EFalse;
+        }
+        return ETrue;
+
+    case 1: // LSR
+        if (amount < 32)
+        {
+            aResult = value >> amount;
+            aCarryOut = ((value >> (amount - 1)) & 1u) != 0;
+        }
+        else if (amount == 32)
+        {
+            aResult = 0;
+            aCarryOut = (value & 0x80000000u) != 0;
+        }
+        else
+        {
+            aResult = 0;
+            aCarryOut = EFalse;
+        }
+        return ETrue;
+
+    case 2: // ASR
+        aCarryOut = (value & 0x80000000u) != 0;
+        if (amount >= 32)
+            aResult = aCarryOut ? 0xFFFFFFFFu : 0u;
+        else
+        {
+            aResult = value >> amount;
+            if (aCarryOut)
+                aResult |= ~(0xFFFFFFFFu >> amount);
+        }
+        return ETrue;
+
+    default: // ROR
+        {
+            const TInt rotate = amount & 31;
+            if (rotate == 0)
+                aResult = value;
+            else
+                aResult = (value >> rotate) | (value << (32 - rotate));
+            aCarryOut = (aResult & 0x80000000u) != 0;
+            return ETrue;
+        }
+    }
+}
+
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction)
 {
     /*
@@ -314,6 +448,37 @@ TInt NgbaDynarecRunDecoderSelfTests()
     // LDR r0, [r1] is not data-processing IR.
     if (NgbaDynarecDecodeArm(
             0x0800000Cu, 0xE5910000u, decoded) != ENgbaArmIrFallback)
+        return KErrCorrupt;
+
+    // ARM immediate rotation: MOV r0, #0x80000000 (ROR #2 of 2).
+    TUint32 registers[16] = { 0 };
+    TUint32 operandResult = 0;
+    TBool operandCarry = EFalse;
+    if (!NgbaDynarecEvaluateOperand2(
+            0xE3A00102u, registers, EFalse,
+            operandResult, operandCarry) ||
+        operandResult != 0x80000000u || !operandCarry)
+        return KErrCorrupt;
+
+    // LSL #0 preserves both the value and incoming carry.
+    registers[1] = 0x12345678u;
+    if (!NgbaDynarecEvaluateOperand2(
+            0xE1A00001u, registers, ETrue,
+            operandResult, operandCarry) ||
+        operandResult != 0x12345678u || !operandCarry)
+        return KErrCorrupt;
+
+    // RRX inserts carry into bit 31 and exports bit 0.
+    if (!NgbaDynarecEvaluateOperand2(
+            0xE1A00061u, registers, ETrue,
+            operandResult, operandCarry) ||
+        operandResult != 0x891A2B3Cu || !operandCarry)
+        return KErrCorrupt;
+
+    // Register-specified shifts remain unsupported.
+    if (NgbaDynarecEvaluateOperand2(
+            0xE1A00111u, registers, EFalse,
+            operandResult, operandCarry))
         return KErrCorrupt;
 
     // Branch and BX are block terminators.
