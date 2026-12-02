@@ -3,14 +3,35 @@
 namespace
 {
     const TInt KArmInstructionSize = 4;
+
+    TNgbaArmIrOpcode DecodeDataOpcode(TInt aOpcode)
+    {
+        switch (aOpcode)
+        {
+        case 0:  return ENgbaArmIrAnd;
+        case 1:  return ENgbaArmIrEor;
+        case 2:  return ENgbaArmIrSub;
+        case 3:  return ENgbaArmIrRsb;
+        case 4:  return ENgbaArmIrAdd;
+        case 5:  return ENgbaArmIrAdc;
+        case 6:  return ENgbaArmIrSbc;
+        case 7:  return ENgbaArmIrRsc;
+        case 8:  return ENgbaArmIrTst;
+        case 9:  return ENgbaArmIrTeq;
+        case 10: return ENgbaArmIrCmp;
+        case 11: return ENgbaArmIrCmn;
+        case 12: return ENgbaArmIrOrr;
+        case 13: return ENgbaArmIrMov;
+        case 14: return ENgbaArmIrBic;
+        case 15: return ENgbaArmIrMvn;
+        default: return ENgbaArmIrInvalid;
+        }
+    }
 }
 
 CNgbaDynarecCodeCache::CNgbaDynarecCodeCache()
-    : iBase(NULL),
-      iCapacity(0),
-      iUsed(0),
-      iFlushedEnd(0),
-      iCreated(EFalse)
+    : iBase(NULL), iCapacity(0), iUsed(0),
+      iFlushedEnd(0), iCreated(EFalse)
 {
 }
 
@@ -23,26 +44,15 @@ TInt CNgbaDynarecCodeCache::Create(TInt aCapacity)
 {
     if (aCapacity < KArmInstructionSize ||
         (aCapacity & (KArmInstructionSize - 1)) != 0)
-    {
         return KErrArgument;
-    }
 
     Close();
 
-    /*
-     * CreateLocalCode meminta chunk yang memang ditujukan untuk kode
-     * executable. Heap biasa tidak boleh dipakai sebagai pengganti.
-     */
-    const TInt error = iChunk.CreateLocalCode(
-        aCapacity,
-        aCapacity
-    );
-
+    const TInt error = iChunk.CreateLocalCode(aCapacity, aCapacity);
     if (error != KErrNone)
         return error;
 
     iBase = iChunk.Base();
-
     if (iBase == NULL)
     {
         iChunk.Close();
@@ -53,7 +63,6 @@ TInt CNgbaDynarecCodeCache::Create(TInt aCapacity)
     iUsed = 0;
     iFlushedEnd = 0;
     iCreated = ETrue;
-
     return KErrNone;
 }
 
@@ -89,47 +98,27 @@ TInt CNgbaDynarecCodeCache::EmitArm(TUint32 aInstruction)
     if (iCapacity - iUsed < KArmInstructionSize)
         return KErrOverflow;
 
-    /*
-     * EmitArm hanya menyalin satu word ARM ke code chunk.
-     * Validitas opcode dan ABI entry point diperiksa oleh translator
-     * pada tahap berikutnya.
-     */
     TUint32* destination =
         reinterpret_cast<TUint32*>(iBase + iUsed);
-
     *destination = aInstruction;
     iUsed += KArmInstructionSize;
-
     return KErrNone;
 }
 
-TInt CNgbaDynarecCodeCache::Flush(
-    TInt aOffset,
-    TInt aLength
-)
+TInt CNgbaDynarecCodeCache::Flush(TInt aOffset, TInt aLength)
 {
     if (!iCreated || iBase == NULL)
         return KErrNotReady;
 
-    if (aOffset < 0 || aLength <= 0)
+    if (aOffset < 0 || aLength <= 0 ||
+        (aOffset & 3) != 0 || (aLength & 3) != 0)
         return KErrArgument;
-
-    if ((aOffset & (KArmInstructionSize - 1)) != 0 ||
-        (aLength & (KArmInstructionSize - 1)) != 0)
-    {
-        return KErrArgument;
-    }
 
     if (aOffset > iUsed || aLength > iUsed - aOffset)
         return KErrArgument;
 
     TUint8* start = iBase + aOffset;
     TUint8* end = start + aLength;
-
-    /*
-     * IMB membersihkan data cache dan menyinkronkan instruction cache
-     * serta branch target buffer sebelum kode hasil generasi dieksekusi.
-     */
     User::IMB_Range(start, end);
 
     const TInt flushedEnd = aOffset + aLength;
@@ -141,10 +130,8 @@ TInt CNgbaDynarecCodeCache::Flush(
 
 TAny* CNgbaDynarecCodeCache::Address(TInt aOffset) const
 {
-    if (!iCreated || iBase == NULL)
-        return NULL;
-
-    if (aOffset < 0 || aOffset >= iFlushedEnd)
+    if (!iCreated || iBase == NULL ||
+        aOffset < 0 || aOffset >= iFlushedEnd)
         return NULL;
 
     return static_cast<TAny*>(iBase + aOffset);
@@ -158,4 +145,84 @@ TInt CNgbaDynarecCodeCache::Capacity() const
 TInt CNgbaDynarecCodeCache::Used() const
 {
     return iUsed;
+}
+
+TInt NgbaDynarecDecodeArm(
+    TUint32 aAddress,
+    TUint32 aInstruction,
+    TNgbaArmDecodedInstruction& aDecoded
+)
+{
+    aDecoded.opcode = ENgbaArmIrInvalid;
+    aDecoded.address = aAddress;
+    aDecoded.raw = aInstruction;
+    aDecoded.operand2 = aInstruction & 0xFFFu;
+    aDecoded.condition = static_cast<TUint8>(aInstruction >> 28);
+    aDecoded.rn = static_cast<TUint8>((aInstruction >> 16) & 15u);
+    aDecoded.rd = static_cast<TUint8>((aInstruction >> 12) & 15u);
+    aDecoded.immediate = (aInstruction & (1u << 25)) != 0;
+    aDecoded.setFlags = (aInstruction & (1u << 20)) != 0;
+    aDecoded.writesResult = EFalse;
+
+    /*
+     * Kondisi 0xF dan kelas selain data-processing tidak masuk IR
+     * tahap awal. Branch, load/store, SWI, multiply, dan coprocessor
+     * tetap dieksekusi interpreter.
+     */
+    if (aDecoded.condition == 15u)
+        return ENgbaArmIrFallback;
+
+    if ((aInstruction & 0x0C000000u) != 0)
+        return ENgbaArmIrFallback;
+
+    /*
+     * Register-specified shift memiliki timing/semantik tambahan.
+     * Tahan dulu di interpreter hingga backend menguji barrel shifter.
+     */
+    if (!aDecoded.immediate &&
+        (aDecoded.operand2 & (1u << 4)) != 0)
+        return ENgbaArmIrFallback;
+
+    const TInt operation = (aInstruction >> 21) & 15;
+    aDecoded.opcode = DecodeDataOpcode(operation);
+    if (aDecoded.opcode == ENgbaArmIrInvalid)
+        return ENgbaArmIrFallback;
+
+    const TBool testOnly = (operation >= 8 && operation <= 11);
+    aDecoded.writesResult = testOnly ? EFalse : ETrue;
+
+    /*
+     * PC sebagai operand/tujuan, serta operasi yang mengubah CPSR
+     * melalui S-bit, belum aman untuk block IR awal.
+     */
+    if (aDecoded.rn == 15 ||
+        (aDecoded.writesResult && aDecoded.rd == 15) ||
+        aDecoded.setFlags)
+    {
+        return ENgbaArmIrFallback;
+    }
+
+    return ENgbaArmIrSupported;
+}
+
+TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction)
+{
+    /*
+     * Branch, data-processing ke PC, load ke PC, SWI, dan kondisi
+     * khusus diperlakukan sebagai batas blok konservatif.
+     */
+    if ((aInstruction >> 28) == 15u)
+        return ETrue;
+
+    if ((aInstruction & 0x0E000000u) == 0x0A000000u)
+        return ETrue;
+
+    if ((aInstruction & 0x0C000000u) == 0 &&
+        ((aInstruction >> 12) & 15u) == 15u)
+        return ETrue;
+
+    if ((aInstruction & 0x0F000000u) == 0x0F000000u)
+        return ETrue;
+
+    return EFalse;
 }
