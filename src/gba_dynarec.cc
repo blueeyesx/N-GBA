@@ -695,16 +695,6 @@ TInt NgbaDynarecRunDecoderSelfTests()
                             referenceCarry
                         );
 
-                    // The interpreter reference must accept every register
-                    // shift encoding, including the low-eight-bit amount.
-                    if (referenceResult == 0xFFFFFFFFu &&
-                        valueIndex == 0 && amount == 0 &&
-                        shiftType == 0 && !referenceCarry)
-                    {
-                        // This is a valid all-ones result only for a
-                        // specific input; do not use result values as status.
-                    }
-
                     // The conservative Dynarec evaluator intentionally
                     // declines register-specified shifts at this stage.
                     if (NgbaDynarecEvaluateOperand2(
@@ -712,17 +702,44 @@ TInt NgbaDynarecRunDecoderSelfTests()
                             operandResult, operandCarry))
                         return KErrCorrupt;
 
-                    // Verify the interpreter's result/carry are stable when
-                    // evaluated a second time from the same register state.
-                    TBool repeatedCarry = EFalse;
-                    const TUint32 repeatedResult =
-                        NgbaCpuEvaluateOperand2ForTest(
-                            referenceCpu, instruction, 0x08000000u,
-                            repeatedCarry
-                        );
-                    if (repeatedResult != referenceResult ||
-                        repeatedCarry != referenceCarry)
+                    // Execute MOVS through the production interpreter path
+                    // and compare its register/flags with the Operand2 oracle.
+                    TNgbaCpuState executionCpu;
+                    for (TInt reg = 0; reg < 16; ++reg)
+                        executionCpu.r[reg] = referenceCpu.r[reg];
+                    executionCpu.cpsr =
+                        (carryIn ? 0x20000000u : 0u) | 0x1000001Fu;
+                    executionCpu.thumb = EFalse;
+                    executionCpu.halted = EFalse;
+                    executionCpu.cycles = 0;
+                    executionCpu.lastAddress = 0;
+                    executionCpu.lastOpcode = 0;
+                    executionCpu.lastInstructionSize = 0;
+
+                    const TUint32 movsInstruction =
+                        0xE1B02C10u |
+                        (static_cast<TUint32>(shiftType) << 5) |
+                        static_cast<TUint32>(valueIndex);
+                    if (NgbaCpuExecuteArmForTest(
+                            executionCpu, movsInstruction,
+                            0x08000000u) != ENgbaCpuOk)
                         return KErrCorrupt;
+
+                    const TUint32 expectedFlags =
+                        (referenceResult & 0x80000000u) |
+                        (referenceResult == 0 ? 0x40000000u : 0u) |
+                        (referenceCarry ? 0x20000000u : 0u) |
+                        0x10000000u;
+                    if (executionCpu.r[2] != referenceResult ||
+                        (executionCpu.cpsr & 0xF0000000u) != expectedFlags)
+                        return KErrCorrupt;
+
+                    for (TInt reg = 0; reg < 16; ++reg)
+                    {
+                        if (reg != 2 &&
+                            executionCpu.r[reg] != referenceCpu.r[reg])
+                            return KErrCorrupt;
+                    }
                 }
             }
         }
