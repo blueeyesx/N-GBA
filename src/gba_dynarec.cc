@@ -1428,6 +1428,147 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    // Arithmetic data-processing instructions with register-specified
+    // shifted Operand2. Compare the independent Dynarec arithmetic evaluator
+    // against the real Interpreter path for every condition/NZCV combination.
+    // These encodings intentionally remain on the Interpreter fallback path.
+    const TUint32 shiftedArithmeticOpcodes[] =
+    {
+        2u, 3u, 4u, 5u, 6u, 7u, 10u, 11u
+    };
+    const TInt shiftedArithmeticAmounts[] = { 0, 1, 31, 32, 33, 255 };
+    for (TInt opIndex = 0; opIndex < 8; ++opIndex)
+    {
+        const TUint32 opcode = shiftedArithmeticOpcodes[opIndex];
+        const TBool writesResult = (opcode < 8u);
+        const TInt destination = writesResult ? 2 : 0;
+        const TBool usesCarry = (opcode == 5u || opcode == 6u || opcode == 7u);
+
+        for (TInt shiftType = 0; shiftType < 4; ++shiftType)
+        {
+            for (TInt amountIndex = 0; amountIndex < 6; ++amountIndex)
+            {
+                for (TInt flags = 0; flags < 16; ++flags)
+                {
+                    const TUint32 nzcv =
+                        ((flags & 8) ? 0x80000000u : 0u) |
+                        ((flags & 4) ? 0x40000000u : 0u) |
+                        ((flags & 2) ? 0x20000000u : 0u) |
+                        ((flags & 1) ? 0x10000000u : 0u);
+
+                    TNgbaCpuState referenceState;
+                    for (TInt reg = 0; reg < 16; ++reg)
+                        referenceState.r[reg] =
+                            0x31415926u + static_cast<TUint32>(reg * 0x01020304u);
+                    referenceState.r[0] = 0x7FFFFFFFu;
+                    referenceState.r[1] = 0x81234567u;
+                    referenceState.r[12] =
+                        static_cast<TUint32>(shiftedArithmeticAmounts[amountIndex]);
+                    referenceState.cpsr = nzcv | 0x1Fu;
+                    referenceState.thumb = EFalse;
+                    referenceState.halted = EFalse;
+                    referenceState.cycles = 0x3579u;
+                    referenceState.lastAddress = 0x08005432u;
+                    referenceState.lastOpcode = 0x69696969u;
+                    referenceState.lastInstructionSize = 4u;
+
+                    const TUint32 baseInstruction =
+                        0xE0100C11u |
+                        (opcode << 21) |
+                        (static_cast<TUint32>(destination) << 12) |
+                        (static_cast<TUint32>(shiftType) << 5);
+
+                    TBool shifterCarry = EFalse;
+                    const TUint32 shiftedRight =
+                        NgbaCpuEvaluateOperand2ForTest(
+                            referenceState, baseInstruction,
+                            0x08000000u, shifterCarry
+                        );
+                    const TBool arithmeticCarry =
+                        usesCarry && ((nzcv & 0x20000000u) != 0);
+
+                    TUint32 expectedFlags = 0;
+                    TUint32 expectedResult = 0;
+                    if (!NgbaDynarecEvaluateArithmetic(
+                            opcode, referenceState.r[0], shiftedRight,
+                            arithmeticCarry, expectedResult, expectedFlags))
+                        return KErrCorrupt;
+
+                    for (TInt condition = 0; condition < 15; ++condition)
+                    {
+                        TNgbaCpuState executionState;
+                        for (TInt reg = 0; reg < 16; ++reg)
+                            executionState.r[reg] = referenceState.r[reg];
+                        executionState.cpsr = referenceState.cpsr;
+                        executionState.thumb = referenceState.thumb;
+                        executionState.halted = referenceState.halted;
+                        executionState.cycles = referenceState.cycles;
+                        executionState.lastAddress = referenceState.lastAddress;
+                        executionState.lastOpcode = referenceState.lastOpcode;
+                        executionState.lastInstructionSize =
+                            referenceState.lastInstructionSize;
+
+                        TUint32 beforeRegisters[16];
+                        for (TInt reg = 0; reg < 16; ++reg)
+                            beforeRegisters[reg] = executionState.r[reg];
+                        const TUint32 beforeCpsr = executionState.cpsr;
+                        const TBool shouldExecute = NgbaCpuConditionPassedForTest(
+                            beforeCpsr, static_cast<TUint32>(condition)
+                        );
+                        const TUint32 instruction =
+                            (static_cast<TUint32>(condition) << 28) |
+                            (baseInstruction & 0x0FFFFFFFu);
+
+                        if (NgbaCpuExecuteArmForTest(
+                                executionState, instruction,
+                                0x08000000u) != ENgbaCpuOk)
+                            return KErrCorrupt;
+
+                        if (shouldExecute)
+                        {
+                            if ((executionState.cpsr & 0xF0000000u) != expectedFlags ||
+                                (executionState.cpsr & 0x0FFFFFFFu) !=
+                                    (beforeCpsr & 0x0FFFFFFFu) ||
+                                executionState.thumb != referenceState.thumb ||
+                                executionState.halted != referenceState.halted ||
+                                executionState.cycles != referenceState.cycles ||
+                                executionState.lastAddress != referenceState.lastAddress ||
+                                executionState.lastOpcode != referenceState.lastOpcode ||
+                                executionState.lastInstructionSize !=
+                                    referenceState.lastInstructionSize)
+                                return KErrCorrupt;
+
+                            if (writesResult &&
+                                executionState.r[destination] != expectedResult)
+                                return KErrCorrupt;
+                            for (TInt reg = 0; reg < 16; ++reg)
+                            {
+                                if ((!writesResult || reg != destination) &&
+                                    executionState.r[reg] != beforeRegisters[reg])
+                                    return KErrCorrupt;
+                            }
+                        }
+                        else
+                        {
+                            for (TInt reg = 0; reg < 16; ++reg)
+                                if (executionState.r[reg] != beforeRegisters[reg])
+                                    return KErrCorrupt;
+                            if (executionState.cpsr != beforeCpsr ||
+                                executionState.thumb != referenceState.thumb ||
+                                executionState.halted != referenceState.halted ||
+                                executionState.cycles != referenceState.cycles ||
+                                executionState.lastAddress != referenceState.lastAddress ||
+                                executionState.lastOpcode != referenceState.lastOpcode ||
+                                executionState.lastInstructionSize !=
+                                    referenceState.lastInstructionSize)
+                                return KErrCorrupt;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ARM condition 0xF is an unconditional-extension encoding, not
     // an ordinary condition code; keep it outside this evaluator.
     TBool invalidConditionPassed = ETrue;
