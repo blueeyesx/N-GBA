@@ -3316,6 +3316,48 @@ TInt NgbaCpuStep(TNgbaCpuState& cpu)
     return result;
 }
 
+// Independent arithmetic reference: mirrors ExecuteArm's opcode and
+// SetArithmeticFlags path without touching memory or caller CPU state.
+TUint32 NgbaCpuEvaluateArithmeticForTest(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aCarryIn,
+    TUint32& aNzcvOut
+)
+{
+    TNgbaCpuState reference;
+    NgbaCpuReset(reference);
+    reference.cpsr = (aCarryIn ? KFlagC : 0u) | KModeSys;
+
+    TUint32 result = 0;
+    TBool subtract = EFalse;
+    TUint32 carryIn = 0;
+    switch (aOpcode)
+    {
+    case 2: result = aLeft - aRight; subtract = ETrue; break;
+    case 3: result = aRight - aLeft; subtract = ETrue; break;
+    case 4: result = aLeft + aRight; break;
+    case 5: carryIn = aCarryIn ? 1u : 0u; result = aLeft + aRight + carryIn; break;
+    case 6: carryIn = aCarryIn ? 0u : 1u; result = aLeft - aRight - carryIn; subtract = ETrue; break;
+    case 7: carryIn = aCarryIn ? 0u : 1u; result = aRight - aLeft - carryIn; subtract = ETrue; break;
+    case 10: result = aLeft - aRight; subtract = ETrue; break;
+    case 11: result = aLeft + aRight; break;
+    default: aNzcvOut = 0; return 0;
+    }
+
+    SetArithmeticFlags(
+        reference,
+        (aOpcode == 3 || aOpcode == 7) ? aRight : aLeft,
+        (aOpcode == 3 || aOpcode == 7) ? aLeft : aRight,
+        result,
+        subtract,
+        carryIn
+    );
+    aNzcvOut = reference.cpsr & (KFlagN | KFlagZ | KFlagC | KFlagV);
+    return result;
+}
+
 // ---------------------------------------------------------
 // REGISTER ACCESS
 // ---------------------------------------------------------
