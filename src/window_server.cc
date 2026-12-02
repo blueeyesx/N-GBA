@@ -36,6 +36,8 @@ TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
 TTime gFpsWindowStart;
 TInt gFpsWindowFrames = 0;
 TInt gCurrentFps = 0;
+TUint32 gRenderedFrameCount = 0;
+TUint32 gSkippedFrameCount = 0;
 TBool gFpsReady = EFalse;
 
 // Pemetaan scan code keyboard Nokia (E6 QWERTY / D-pad) ke tombol GBA.
@@ -2203,11 +2205,13 @@ TInt RunWindowServer()
                                                     KFrameMicroSeconds - frameElapsed;
 
                                                 if (drawThisFrame) {
+                                                    ++gRenderedFrameCount;
                                                     gSkipStreak = 0;
                                                     gSkipNext =
                                                         frameElapsed > KFrameMicroSeconds;
                                                 }
                                                 else {
+                                                    ++gSkippedFrameCount;
                                                     ++gSkipStreak;
                                                     gSkipNext =
                                                         (gSkipStreak < 2) &&
@@ -2238,7 +2242,13 @@ TInt RunWindowServer()
                                                     TUint32 audioTicks = 0;
                                                     NgbaPpuGetPerformanceTicks(cpuTicks, ppuTicks,
                                                         stepTicks, timerTicks, audioTicks);
-                                                    TBuf<160> perfLog;
+                                                    TUint32 convertTicks = 0;
+                                                    TUint32 blitTicks = 0;
+                                                    TUint32 drawCount = 0;
+                                                    NgbaScreenViewGetPerformanceTicks(
+                                                        convertTicks, blitTicks, drawCount
+                                                    );
+                                                    TBuf<220> perfLog;
                                                     perfLog.Copy(_L("PERF CPU:"));
                                                     perfLog.AppendNum(static_cast<TInt>(cpuTicks));
                                                     perfLog.Append(_L(" STEP:"));
@@ -2249,8 +2259,18 @@ TInt RunWindowServer()
                                                     perfLog.AppendNum(static_cast<TInt>(audioTicks));
                                                     perfLog.Append(_L(" PPU:"));
                                                     perfLog.AppendNum(static_cast<TInt>(ppuTicks));
+                                                    perfLog.Append(_L(" CONV:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(convertTicks));
+                                                    perfLog.Append(_L(" BLIT:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(blitTicks));
+                                                    perfLog.Append(_L(" DRAW:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(drawCount));
+                                                    perfLog.Append(_L(" SKIP:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(gSkippedFrameCount));
                                                     perfLog.Append(_L(" FRAME:"));
                                                     perfLog.AppendNum(static_cast<TInt>(gFrameCount));
+                                                    gRenderedFrameCount = 0;
+                                                    gSkippedFrameCount = 0;
                                                     LogMessage(perfLog);
                                                 }
 
