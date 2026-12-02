@@ -1020,12 +1020,12 @@ TInt NgbaDynarecRunDecoderSelfTests()
                 TUint32 referenceFlags = 0;
                 TUint32 dynarecFlags = 0;
                 TUint32 expectedResult = 0;
-                if (!NgbaCpuEvaluateLogicalForTest(
-                        testCase.opcode, testCase.left, testCase.right,
-                        (nzcv & 0x20000000u) != 0,
-                        (nzcv & 0x10000000u) != 0,
-                        referenceFlags))
-                    return KErrCorrupt;
+                const TUint32 referenceResult = NgbaCpuEvaluateLogicalForTest(
+                    testCase.opcode, testCase.left, testCase.right,
+                    (nzcv & 0x20000000u) != 0,
+                    (nzcv & 0x10000000u) != 0,
+                    referenceFlags
+                );
 
                 // The immediate is unrotated (#15), so shifter carry is
                 // preserved from CPSR.C for every tested NZCV combination.
@@ -1034,6 +1034,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
                         (nzcv & 0x20000000u) != 0,
                         (nzcv & 0x10000000u) != 0,
                         expectedResult, dynarecFlags) ||
+                    expectedResult != referenceResult ||
                     dynarecFlags != referenceFlags)
                     return KErrCorrupt;
 
