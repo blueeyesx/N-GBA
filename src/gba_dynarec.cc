@@ -472,7 +472,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
     if (!NgbaDynarecEvaluateOperand2(
             0xE1A00061u, registers, ETrue,
             operandResult, operandCarry) ||
-        operandResult != 0x891A2B3Cu || !operandCarry)
+        operandResult != 0x891A2B3Cu || operandCarry)
         return KErrCorrupt;
 
     // Register-specified shifts remain unsupported.
