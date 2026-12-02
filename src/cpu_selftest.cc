@@ -7,6 +7,8 @@
 
 namespace
 {
+    TInt gNgbaCpuSelfTestStage = 0;
+
     const TUint32 KEwramTestAddress = 0x02000000u;
 
     // Program ARM kecil:
@@ -42,16 +44,23 @@ namespace
     }
 }
 
+TInt NgbaCpuSelfTestLastStage()
+{
+    return gNgbaCpuSelfTestStage;
+}
+
 TInt NgbaCpuRunSelfTests(
     const TDesC& aRestorePath,
     TInt aRestoreRomSize
 )
 {
+    gNgbaCpuSelfTestStage = 0;
     if (aRestoreRomSize <= 0)
         return KErrArgument;
 
     // Code cache bersifat opsional; kegagalan alokasi tidak boleh
     // menghalangi ROM berjalan melalui Interpreter.
+    gNgbaCpuSelfTestStage = 1;
     TInt result = NgbaDynarecRunCodeCacheSelfTests();
     if (result == KErrNotSupported)
         result = KErrNone;
@@ -59,15 +68,18 @@ TInt NgbaCpuRunSelfTests(
         return result;
 
     // Decoder test tidak menyentuh CPU state atau memory bus game.
+    gNgbaCpuSelfTestStage = 2;
     result = NgbaDynarecRunDecoderSelfTests();
     if (result != KErrNone)
         return result;
 
+    gNgbaCpuSelfTestStage = 3;
     result = NgbaMemoryInit(
         KTestRom,
         sizeof(KTestRom)
     );
 
+    gNgbaCpuSelfTestStage = 4;
     if (result == KErrNone)
     {
         TNgbaCpuState cpu;
@@ -115,6 +127,7 @@ TInt NgbaCpuRunSelfTests(
     }
 
     // Tutup mode test dan buka kembali ROM game.
+    gNgbaCpuSelfTestStage = 5;
     const TInt restoreResult = NgbaMemoryInitFile(
         aRestorePath,
         aRestoreRomSize
