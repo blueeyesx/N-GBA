@@ -57,6 +57,13 @@ TBool NgbaCpuConditionPassedForTest(
     TUint32 aCondition
 );
 
+// Execute one ARM instruction through the real interpreter decoder for tests.
+TInt NgbaCpuExecuteArmForTest(
+    TNgbaCpuState& aCpu,
+    TUint32 aInstruction,
+    TUint32 aAddress
+);
+
 // Reference evaluator for ARM logical data-processing operations.
 TUint32 NgbaCpuEvaluateLogicalForTest(
     TUint32 aOpcode,
