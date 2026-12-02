@@ -420,7 +420,17 @@ jobs:
         run: |
           set -e
 
-          symbian app build --project "$PROJECT"
+          if ! symbian app build --project "$PROJECT"; then
+            echo "BUILD FAILED. Dumping ELF program headers for diagnosis."
+            find "$PROJECT/.symbian" -type f \\( -name '*.elf' -o -name '*.o' \\) -print
+            while IFS= read -r ELF; do
+              echo "===== ELF PROGRAM HEADERS: $ELF ====="
+              readelf -lW "$ELF" || true
+              echo "===== ELF SECTION HEADERS: $ELF ====="
+              readelf -SW "$ELF" || true
+            done < <(find "$PROJECT/.symbian" -type f -name '*.elf' -print)
+            exit 1
+          fi
 
           EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
 
