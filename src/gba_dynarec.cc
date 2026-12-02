@@ -1029,7 +1029,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
                             return KErrCorrupt;
                     }
                     if (gatedCpu.cpsr !=
-                            ((beforeCpsr & 0x0FFFFFFFu) | expectedFlags) ||
+                            ((beforeCpsr & 0x0FFFFFFFu) | referenceFlags) ||
                         gatedCpu.thumb != beforeThumb ||
                         gatedCpu.halted != beforeHalted ||
                         gatedCpu.cycles != beforeCycles ||
