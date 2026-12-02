@@ -1,4 +1,5 @@
 #include "gba_dynarec.h"
+#include "gba_memory.h"
 
 namespace
 {
@@ -225,6 +226,63 @@ TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction)
         return ETrue;
 
     return EFalse;
+}
+
+
+TInt NgbaDynarecBuildArmIrBlock(
+    TUint32 aStartAddress,
+    TInt aMaximumInstructions,
+    TNgbaArmDecodedInstruction* aOutput,
+    TInt aOutputCapacity
+)
+{
+    if (!NgbaMemoryReady())
+        return KErrNotReady;
+
+    if (aOutput == NULL ||
+        aMaximumInstructions <= 0 ||
+        aOutputCapacity <= 0 ||
+        (aStartAddress & 3u) != 0)
+        return KErrArgument;
+
+    TInt limit = aMaximumInstructions;
+    if (limit > aOutputCapacity)
+        limit = aOutputCapacity;
+
+    TInt count = 0;
+    TUint32 address = aStartAddress;
+
+    while (count < limit)
+    {
+        const TUint32 instruction = NgbaMemoryRead32(address);
+
+        /*
+         * Jangan masukkan branch, SWI, load/store, atau instruksi
+         * yang belum didukung. Instruksi tersebut tetap dijalankan
+         * oleh interpreter pada dispatcher tahap integrasi.
+         */
+        if (NgbaDynarecArmEndsBlock(instruction))
+            break;
+
+        TNgbaArmDecodedInstruction decoded;
+        const TInt status = NgbaDynarecDecodeArm(
+            address,
+            instruction,
+            decoded
+        );
+
+        if (status != ENgbaArmIrSupported)
+            break;
+
+        aOutput[count] = decoded;
+        ++count;
+        address += 4u;
+    }
+
+    if (count == 0)
+        return KErrNotSupported;
+
+    return count;
 }
 
 TInt NgbaDynarecRunDecoderSelfTests()
