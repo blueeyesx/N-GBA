@@ -47,7 +47,7 @@ namespace
                     const TUint16 c = aMessage[i];
                     line.Append(c <= 255 ? static_cast<TUint8>(c) : static_cast<TUint8>('?'));
                 }
-                line.Append(_L8("\\r\\n"));
+                line.Append(_L8("\r\n"));
                 file.Write(line);
             }
             file.Close();
