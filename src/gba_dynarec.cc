@@ -327,13 +327,19 @@ TBool NgbaDynarecEvaluateOperand2(
         return ETrue;
 
     case 2: // ASR
-        aCarryOut = (value & 0x80000000u) != 0;
         if (amount >= 32)
+        {
+            aCarryOut = (value & 0x80000000u) != 0;
             aResult = aCarryOut ? 0xFFFFFFFFu : 0u;
+        }
         else
         {
+            // ASR carry is the last bit shifted out (bit amount-1),
+            // not the sign bit. The sign bit controls sign extension.
+            aCarryOut = ((value >> (amount - 1)) & 1u) != 0;
+            const TBool negative = (value & 0x80000000u) != 0;
             aResult = value >> amount;
-            if (aCarryOut)
+            if (negative)
                 aResult |= ~(0xFFFFFFFFu >> amount);
         }
         return ETrue;
