@@ -18,7 +18,8 @@ TInt NgbaMemoryInit(
 // ROM dibaca melalui cache agar penggunaan RAM lebih hemat.
 TInt NgbaMemoryInitFile(
     const TDesC& aPath,
-    TInt aRomSize
+    TInt aRomSize,
+    TInt aSaveType = -1
 );
 
 // Melepaskan seluruh resource memory dan file ROM.
