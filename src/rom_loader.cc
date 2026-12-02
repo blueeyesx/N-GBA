@@ -2,6 +2,7 @@
 #include "rom_loader.h"
 #include "gba_memory.h"
 #include "cpu_selftest.h"
+#include "gba_dynarec.h"
 
 #include <e32std.h>
 #include <f32file.h>
