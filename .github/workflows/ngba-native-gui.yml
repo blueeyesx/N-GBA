@@ -24,6 +24,8 @@ on:
       - "src/gba_screen_view.h"
       - "src/cpu_selftest.cc"
       - "src/cpu_selftest.h"
+      - "src/gba_dynarec.cc"
+      - "src/gba_dynarec.h"
       - "src/main.cpp"
       - "CMakeLists.txt"
       - "symbian.toml"
@@ -104,6 +106,8 @@ jobs:
             src/gba_screen_view.cc \
             src/cpu_selftest.cc \
             src/cpu_selftest.h \
+            src/gba_dynarec.cc \
+            src/gba_dynarec.h \
             symbian.toml
           do
             test -s "$file" || {
@@ -201,6 +205,12 @@ jobs:
           cp src/cpu_selftest.cc \
             "$PROJECT/src/cpu_selftest.cc"
 
+          cp src/gba_dynarec.h \
+            "$PROJECT/src/gba_dynarec.h"
+
+          cp src/gba_dynarec.cc \
+            "$PROJECT/src/gba_dynarec.cc"
+
           rm -f "$PROJECT/src/app.cc"
           rm -f "$PROJECT/src/main.cpp"
 
@@ -269,6 +279,7 @@ jobs:
               src/gba_ppu.cc
               src/gba_screen_view.cc
               src/cpu_selftest.cc
+              src/gba_dynarec.cc
           )
 
           target_link_libraries(
@@ -357,6 +368,8 @@ jobs:
           test -s "$PROJECT/src/gba_screen_view.cc"
           test -s "$PROJECT/src/cpu_selftest.h"
           test -s "$PROJECT/src/cpu_selftest.cc"
+          test -s "$PROJECT/src/gba_dynarec.h"
+          test -s "$PROJECT/src/gba_dynarec.cc"
 
           grep -q 'GuiWindowServerMain' "$PROJECT/app.cc"
           grep -q 'NgbaLoadRom' "$PROJECT/src/rom_loader.cc"
@@ -372,6 +385,8 @@ jobs:
           grep -q 'NgbaAudioWriteIo8' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
+          grep -q 'CreateLocalCode' "$PROJECT/src/gba_dynarec.cc"
+          grep -q 'User::IMB_Range' "$PROJECT/src/gba_dynarec.cc"
           grep -q 'NgbaPpuRunFrame' "$PROJECT/src/gba_ppu.cc"
           grep -q 'NgbaPpuGetFrameBufferRgb555' "$PROJECT/src/gba_ppu.cc"
 
