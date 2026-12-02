@@ -491,6 +491,11 @@ TInt NgbaLoadRom(
         fileSize
     );
 
+    TBuf<64> decoderStageLog;
+    decoderStageLog.Copy(_L("DIAG: DYNAREC DECODER SUBSTAGE: "));
+    decoderStageLog.AppendNum(NgbaDynarecDecoderSelfTestLastStage());
+    WriteConfigLog(decoderStageLog);
+
     TBuf<64> selfTestStageLog;
     selfTestStageLog.Copy(_L("DIAG: CPU SELFTEST STAGE: "));
     selfTestStageLog.AppendNum(NgbaCpuSelfTestLastStage());
