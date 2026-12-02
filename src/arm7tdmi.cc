@@ -3375,6 +3375,10 @@ TUint32 NgbaCpuEvaluateLogicalForTest(
     {
     case 0: result = aLeft & aRight; break;
     case 1: result = aLeft ^ aRight; break;
+    // TST and TEQ share AND/EOR result and flag semantics, but do not
+    // write a destination register in the real ARM instruction.
+    case 8: result = aLeft & aRight; break;
+    case 9: result = aLeft ^ aRight; break;
     case 12: result = aLeft | aRight; break;
     case 13: result = aRight; break;
     case 14: result = aLeft & ~aRight; break;
