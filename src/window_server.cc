@@ -15,7 +15,8 @@
 namespace {
 
 const TInt KMainMenuCount = 8;
-const TInt KSettingsMenuCount = 3;
+const TInt KSettingsMenuCount = 4;
+const TInt KCpuModeMenuCount = 4;
 const TInt KLanguageMenuCount = 4;
 const TInt KFontMenuCount = 4;
 const TInt KLogMenuCount = 2;
@@ -147,11 +148,18 @@ enum TFontMode {
     EFontLarge = 2
 };
 
+enum TCpuExecutionMode {
+    ECpuInterpreter = 0,
+    ECpuDynarec = 1,
+    ECpuDynarecArmThumb = 2
+};
+
 enum TMenuPage {
     EMainPage = 0,
     ESettingsPage,
     ELanguagePage,
     EFontPage,
+    ECpuModePage,
     ERomPage,
     EGamePage,
     ELogPage
@@ -168,6 +176,7 @@ const TInt KMenuTop = 72;
 _LIT(KLanguageFolder, "C:\\Data\\N-GBA\\");
 _LIT(KLanguageFile, "C:\\Data\\N-GBA\\language.dat");
 _LIT(KFontFile, "C:\\Data\\N-GBA\\font.dat");
+_LIT(KCpuModeFile, "C:\\Data\\N-GBA\\cpu_mode.dat");
 
 _LIT(KLogFolder, "E:\\GBA\\");
 _LIT(KLogFile, "E:\\GBA\\ngba.log");
@@ -567,6 +576,21 @@ TInt SaveFontMode(TInt mode)
     return SaveByteSetting(KFontFile, mode);
 }
 
+TInt LoadCpuExecutionMode()
+{
+    return LoadByteSetting(
+        KCpuModeFile,
+        ECpuInterpreter,
+        ECpuInterpreter,
+        ECpuDynarecArmThumb
+    );
+}
+
+TInt SaveCpuExecutionMode(TInt mode)
+{
+    return SaveByteSetting(KCpuModeFile, mode);
+}
+
 TInt AcquireFont(
     CWsScreenDevice& screen,
     TInt fontMode,
@@ -858,6 +882,7 @@ TInt MenuCount(TInt page, TInt romCount)
     if (page == ESettingsPage) return KSettingsMenuCount;
     if (page == ELanguagePage) return KLanguageMenuCount;
     if (page == EFontPage) return KFontMenuCount;
+    if (page == ECpuModePage) return KCpuModeMenuCount;
     if (page == ELogPage) return KLogMenuCount;
     if (page == EGamePage) return 1;
 
@@ -911,6 +936,7 @@ const char* MenuText(
             static const char* menu[] = {
                 "BAHASA",
                 "UKURAN FONT",
+                "MODE CPU",
                 "KEMBALI"
             };
             return menu[index];
@@ -919,6 +945,7 @@ const char* MenuText(
         static const char* menu[] = {
             "LANGUAGE",
             "FONT SIZE",
+            "CPU MODE",
             "BACK"
         };
         return menu[index];
@@ -939,6 +966,25 @@ const char* MenuText(
             "AUTO (SYSTEM)",
             "BAHASA INDONESIA",
             "ENGLISH",
+            "BACK"
+        };
+        return menu[index];
+    }
+
+    if (page == ECpuModePage) {
+        if (indonesian) {
+            static const char* menu[] = {
+                "INTERPRETER",
+                "DYNAREC",
+                "DYNAREC ARM + THUMB",
+                "KEMBALI"
+            };
+            return menu[index];
+        }
+        static const char* menu[] = {
+            "INTERPRETER",
+            "DYNAREC",
+            "DYNAREC ARM + THUMB",
             "BACK"
         };
         return menu[index];
@@ -1333,6 +1379,16 @@ void DrawMenu(
                 KWhite
             );
         }
+
+        if (page == ECpuModePage && i == cpuMode) {
+            DrawText(
+                gc,
+                "*",
+                size.iWidth - 18,
+                y + textOffset,
+                KWhite
+            );
+        }
     }
 
     if (diagnostic != NULL && diagnostic[0] != '\0') {
@@ -1364,6 +1420,7 @@ void ActivateSelected(
     TInt& selected,
     TInt& languageMode,
     TInt& fontMode,
+    TInt& cpuMode,
     TBool& indonesian,
     TBool& running,
     const char*& message,
@@ -1460,6 +1517,13 @@ void ActivateSelected(
                 ? "PILIH UKURAN FONT"
                 : "SELECT FONT SIZE";
         }
+        else if (selected == 2) {
+            page = ECpuModePage;
+            selected = cpuMode;
+            message = indonesian
+                ? "PILIH MODE CPU"
+                : "SELECT CPU MODE";
+        }
         else {
             page = EMainPage;
             selected = 4;
@@ -1490,6 +1554,24 @@ void ActivateSelected(
         else {
             page = ESettingsPage;
             selected = 0;
+        }
+    }
+    else if (page == ECpuModePage) {
+        if (selected <= 2) {
+            cpuMode = selected;
+            const TInt saveError = SaveCpuExecutionMode(cpuMode);
+            page = ESettingsPage;
+            selected = 2;
+            LogMessage(saveError == KErrNone
+                ? _L("CPU EXECUTION MODE SAVED")
+                : _L("CPU EXECUTION MODE SAVE FAILED"));
+            message = saveError == KErrNone
+                ? (indonesian ? "MODE CPU TERSIMPAN" : "CPU MODE SAVED")
+                : (indonesian ? "GAGAL SIMPAN MODE CPU" : "CPU MODE SAVE FAILED");
+        }
+        else {
+            page = ESettingsPage;
+            selected = 2;
         }
     }
     else if (page == EFontPage) {
@@ -1658,6 +1740,10 @@ void GoBack(
         page = ESettingsPage;
         selected = 1;
     }
+    else if (page == ECpuModePage) {
+        page = ESettingsPage;
+        selected = 2;
+    }
     else if (page == EGamePage) {
         page = ERomPage;
         selected = 0;
@@ -1717,6 +1803,7 @@ TInt RunWindowServer()
 
                 TInt languageMode = LoadLanguageMode();
                 TInt fontMode = LoadFontMode();
+                TInt cpuMode = LoadCpuExecutionMode();
 
                 TBool indonesian =
                     IsIndonesian(languageMode);
@@ -2024,6 +2111,7 @@ TInt RunWindowServer()
                                                     selected,
                                                     languageMode,
                                                     fontMode,
+                                                    cpuMode,
                                                     indonesian,
                                                     running,
                                                     message,
