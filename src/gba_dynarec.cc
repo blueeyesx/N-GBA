@@ -1,5 +1,6 @@
 #include "gba_dynarec.h"
 #include "gba_memory.h"
+#include "arm7tdmi.h"
 
 namespace
 {
@@ -474,6 +475,86 @@ TInt NgbaDynarecRunDecoderSelfTests()
             operandResult, operandCarry) ||
         operandResult != 0x891A2B3Cu || operandCarry)
         return KErrCorrupt;
+
+    // Differential tests against the interpreter's own ARM7TDMI
+    // barrel-shifter implementation. Keep the generated patterns
+    // deterministic so failures are reproducible on the target phone.
+    TNgbaCpuState referenceCpu;
+    NgbaCpuReset(referenceCpu);
+
+    const TUint32 testValues[] =
+    {
+        0x00000000u, 0x00000001u, 0x00000003u,
+        0x7FFFFFFFu, 0x80000000u, 0x80000001u,
+        0xFFFFFFFFu, 0x12345678u, 0x89ABCDEFu,
+        0x55555555u, 0xAAAAAAAAu, 0xF000000Fu
+    };
+
+    for (TInt v = 0; v < 12; ++v)
+        referenceCpu.r[v] = testValues[v];
+
+    for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
+    {
+        const TBool carryIn = carryIndex ? ETrue : EFalse;
+        referenceCpu.cpsr = carryIn ? 0x2000001Fu : 0x0000001Fu;
+
+        // All 4096 immediate combinations: imm8 x rotate x carry.
+        for (TInt rotate = 0; rotate < 16; ++rotate)
+        {
+            for (TInt imm = 0; imm < 256; ++imm)
+            {
+                const TUint32 instruction =
+                    0xE0000000u | (1u << 25) |
+                    (static_cast<TUint32>(rotate) << 8) |
+                    static_cast<TUint32>(imm);
+                TBool referenceCarry = EFalse;
+                TBool dynarecCarry = EFalse;
+                const TUint32 referenceResult =
+                    NgbaCpuEvaluateOperand2ForTest(
+                        referenceCpu, instruction, 0x08000000u,
+                        referenceCarry
+                    );
+
+                if (!NgbaDynarecEvaluateOperand2(
+                        instruction, referenceCpu.r, carryIn,
+                        operandResult, dynarecCarry) ||
+                    operandResult != referenceResult ||
+                    dynarecCarry != referenceCarry)
+                    return KErrCorrupt;
+            }
+        }
+
+        // Immediate LSL/LSR/ASR/ROR, including zero and boundary
+        // amounts, against a range of signed/unsigned bit patterns.
+        for (TInt valueIndex = 0; valueIndex < 12; ++valueIndex)
+        {
+            for (TInt shiftType = 0; shiftType < 4; ++shiftType)
+            {
+                for (TInt amount = 0; amount < 32; ++amount)
+                {
+                    const TUint32 instruction =
+                        0xE0000000u |
+                        (static_cast<TUint32>(amount) << 7) |
+                        (static_cast<TUint32>(shiftType) << 5) |
+                        static_cast<TUint32>(valueIndex);
+                    TBool referenceCarry = EFalse;
+                    TBool dynarecCarry = EFalse;
+                    const TUint32 referenceResult =
+                        NgbaCpuEvaluateOperand2ForTest(
+                            referenceCpu, instruction, 0x08000000u,
+                            referenceCarry
+                        );
+
+                    if (!NgbaDynarecEvaluateOperand2(
+                            instruction, referenceCpu.r, carryIn,
+                            operandResult, dynarecCarry) ||
+                        operandResult != referenceResult ||
+                        dynarecCarry != referenceCarry)
+                        return KErrCorrupt;
+                }
+            }
+        }
+    }
 
     // Register-specified shifts remain unsupported.
     if (NgbaDynarecEvaluateOperand2(
