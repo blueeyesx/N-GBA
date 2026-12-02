@@ -3,6 +3,7 @@
 
 #include "arm7tdmi.h"
 #include "gba_memory.h"
+#include "gba_dynarec.h"
 
 namespace
 {
@@ -43,7 +44,12 @@ TInt NgbaCpuRunSelfTests(
     if (aRestoreRomSize <= 0)
         return KErrArgument;
 
-    TInt result = NgbaMemoryInit(
+    // Decoder test tidak menyentuh CPU state atau memory bus game.
+    TInt result = NgbaDynarecRunDecoderSelfTests();
+    if (result != KErrNone)
+        return result;
+
+    result = NgbaMemoryInit(
         KTestRom,
         sizeof(KTestRom)
     );
