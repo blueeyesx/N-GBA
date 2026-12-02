@@ -32,6 +32,15 @@ void NgbaCpuReset(TNgbaCpuState& aCpu);
 
 TInt NgbaCpuStep(TNgbaCpuState& aCpu);
 
+// Reference evaluator used by Dynarec semantic self-tests.
+// It reads CPU registers/CPSR but does not modify the CPU state.
+TUint32 NgbaCpuEvaluateOperand2ForTest(
+    const TNgbaCpuState& aCpu,
+    TUint32 aInstruction,
+    TUint32 aAddress,
+    TBool& aCarryOut
+);
+
 TUint32 NgbaCpuGetRegister(
     const TNgbaCpuState& aCpu,
     TInt aRegister
