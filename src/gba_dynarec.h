@@ -133,6 +133,10 @@ TBool NgbaDynarecEvaluateOperand2(
     TBool& aCarryOut
 );
 
+// Menguji alokasi, penulisan, flush, validasi alamat, reset, dan close code cache.
+// KErrNotSupported berarti platform tidak menyediakan local executable chunk.
+TInt NgbaDynarecRunCodeCacheSelfTests();
+
 // Menguji pola decoding dasar tanpa mengubah CPU atau memory state.
 TInt NgbaDynarecRunDecoderSelfTests();
 
