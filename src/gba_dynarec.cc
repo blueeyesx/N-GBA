@@ -956,6 +956,128 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    // Conditional logical integration through the production interpreter.
+    // ANDS, EORS, ORRS, MOVS, TST and TEQ verify result/flag behavior.
+    struct TConditionalLogicalCase
+    {
+        TUint32 instruction;
+        TUint32 opcode;
+        TUint32 left;
+        TUint32 right;
+        TBool writesResult;
+        TInt destination;
+    };
+    const TConditionalLogicalCase logicalCases[] =
+    {
+        { 0x0210200Fu, 0u,  0xA5A500F0u, 0x0Fu, ETrue,  2 }, // ANDS r2,r0,#15
+        { 0x0330300Fu, 1u,  0xA5A500F0u, 0x0Fu, ETrue,  3 }, // EORS r3,r0,#15
+        { 0x0390400Fu, 12u, 0xA5A500F0u, 0x0Fu, ETrue,  4 }, // ORRS r4,r0,#15
+        { 0x03B0500Fu, 13u, 0u,           0x0Fu, ETrue,  5 }, // MOVS r5,#15
+        { 0x0310000Fu, 8u,  0xA5A500F0u, 0x0Fu, EFalse, 0 }, // TST r0,#15
+        { 0x0330000Fu, 9u,  0xA5A500F0u, 0x0Fu, EFalse, 0 }  // TEQ r0,#15
+    };
+    for (TInt caseIndex = 0; caseIndex < 6; ++caseIndex)
+    {
+        const TConditionalLogicalCase& testCase = logicalCases[caseIndex];
+        for (TInt flags = 0; flags < 16; ++flags)
+        {
+            const TUint32 nzcv =
+                ((flags & 8) ? 0x80000000u : 0u) |
+                ((flags & 4) ? 0x40000000u : 0u) |
+                ((flags & 2) ? 0x20000000u : 0u) |
+                ((flags & 1) ? 0x10000000u : 0u);
+            for (TInt condition = 0; condition < 15; ++condition)
+            {
+                TNgbaCpuState gatedCpu;
+                for (TInt reg = 0; reg < 16; ++reg)
+                    gatedCpu.r[reg] = 0x27182818u + static_cast<TUint32>(reg * 0x01010101u);
+                gatedCpu.r[0] = testCase.left;
+                gatedCpu.cpsr = nzcv | 0x1Fu;
+                gatedCpu.thumb = EFalse;
+                gatedCpu.halted = EFalse;
+                gatedCpu.cycles = 0x3456u;
+                gatedCpu.lastAddress = 0x08006789u;
+                gatedCpu.lastOpcode = 0x6B6B6B6Bu;
+                gatedCpu.lastInstructionSize = 4u;
+
+                TUint32 beforeRegisters[16];
+                for (TInt reg = 0; reg < 16; ++reg)
+                    beforeRegisters[reg] = gatedCpu.r[reg];
+                const TUint32 beforeCpsr = gatedCpu.cpsr;
+                const TBool beforeThumb = gatedCpu.thumb;
+                const TBool beforeHalted = gatedCpu.halted;
+                const TUint32 beforeCycles = gatedCpu.cycles;
+                const TUint32 beforeLastAddress = gatedCpu.lastAddress;
+                const TUint32 beforeLastOpcode = gatedCpu.lastOpcode;
+                const TUint8 beforeLastSize = gatedCpu.lastInstructionSize;
+                const TBool shouldExecute = NgbaCpuConditionPassedForTest(
+                    beforeCpsr, static_cast<TUint32>(condition)
+                );
+                const TUint32 instruction =
+                    (static_cast<TUint32>(condition) << 28) |
+                    (testCase.instruction & 0x0FFFFFFFu);
+
+                TUint32 expectedFlags = 0;
+                TUint32 expectedResult = 0;
+                if (!NgbaCpuEvaluateLogicalForTest(
+                        testCase.opcode, testCase.left, testCase.right,
+                        (nzcv & 0x20000000u) != 0,
+                        (nzcv & 0x10000000u) != 0,
+                        expectedFlags))
+                    return KErrCorrupt;
+
+                // The immediate is unrotated (#15), so shifter carry is
+                // preserved from CPSR.C for every tested NZCV combination.
+                if (!NgbaDynarecEvaluateLogical(
+                        testCase.opcode, testCase.left, testCase.right,
+                        (nzcv & 0x20000000u) != 0,
+                        (nzcv & 0x10000000u) != 0,
+                        expectedResult, expectedFlags))
+                    return KErrCorrupt;
+
+                if (NgbaCpuExecuteArmForTest(
+                        gatedCpu, instruction, 0x08000000u) != ENgbaCpuOk)
+                    return KErrCorrupt;
+
+                if (!shouldExecute)
+                {
+                    for (TInt reg = 0; reg < 16; ++reg)
+                        if (gatedCpu.r[reg] != beforeRegisters[reg])
+                            return KErrCorrupt;
+                    if (gatedCpu.cpsr != beforeCpsr ||
+                        gatedCpu.thumb != beforeThumb ||
+                        gatedCpu.halted != beforeHalted ||
+                        gatedCpu.cycles != beforeCycles ||
+                        gatedCpu.lastAddress != beforeLastAddress ||
+                        gatedCpu.lastOpcode != beforeLastOpcode ||
+                        gatedCpu.lastInstructionSize != beforeLastSize)
+                        return KErrCorrupt;
+                }
+                else
+                {
+                    if (testCase.writesResult &&
+                        gatedCpu.r[testCase.destination] != expectedResult)
+                        return KErrCorrupt;
+                    for (TInt reg = 0; reg < 16; ++reg)
+                    {
+                        if ((!testCase.writesResult || reg != testCase.destination) &&
+                            gatedCpu.r[reg] != beforeRegisters[reg])
+                            return KErrCorrupt;
+                    }
+                    if (gatedCpu.cpsr !=
+                            ((beforeCpsr & 0x0FFFFFFFu) | expectedFlags) ||
+                        gatedCpu.thumb != beforeThumb ||
+                        gatedCpu.halted != beforeHalted ||
+                        gatedCpu.cycles != beforeCycles ||
+                        gatedCpu.lastAddress != beforeLastAddress ||
+                        gatedCpu.lastOpcode != beforeLastOpcode ||
+                        gatedCpu.lastInstructionSize != beforeLastSize)
+                        return KErrCorrupt;
+                }
+            }
+        }
+    }
+
     // ARM condition 0xF is an unconditional-extension encoding, not
     // an ordinary condition code; keep it outside this evaluator.
     TBool invalidConditionPassed = ETrue;
