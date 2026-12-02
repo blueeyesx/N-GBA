@@ -1648,3 +1648,78 @@ TInt NgbaDynarecRunDecoderSelfTests()
 
     return KErrNone;
 }
+
+
+/*
+ * Uji lifecycle code cache tanpa mengeksekusi instruksi native.
+ * KErrNotSupported diperlakukan sebagai fitur opsional: Interpreter
+ * tetap dapat berjalan walaupun executable local chunk tidak tersedia.
+ */
+TInt NgbaDynarecRunCodeCacheSelfTests()
+{
+    CNgbaDynarecCodeCache cache;
+
+    if (cache.Create(16) != KErrNone)
+        return KErrNotSupported;
+
+    if (cache.Capacity() != 16 || cache.Used() != 0)
+        return KErrCorrupt;
+
+    if (cache.Address(0) != NULL || cache.Address(4) != NULL)
+        return KErrCorrupt;
+
+    if (cache.EmitArm(0xE3A00001u) != KErrNone ||
+        cache.EmitArm(0xE2801002u) != KErrNone ||
+        cache.EmitArm(0xE2402001u) != KErrNone ||
+        cache.EmitArm(0xE1A00000u) != KErrNone)
+        return KErrCorrupt;
+
+    if (cache.Used() != 16)
+        return KErrCorrupt;
+
+    // Cache penuh: instruksi kelima harus ditolak tanpa mengubah Used().
+    if (cache.EmitArm(0xE1A00000u) != KErrOverflow ||
+        cache.Used() != 16)
+        return KErrCorrupt;
+
+    // Rentang tidak boleh diekspos sebelum gap sebelumnya di-flush.
+    if (cache.Flush(4, 4) != KErrNotReady)
+        return KErrCorrupt;
+
+    // Parameter tidak aligned, kosong, atau melewati data yang ditulis.
+    if (cache.Flush(2, 4) != KErrArgument ||
+        cache.Flush(0, 0) != KErrArgument ||
+        cache.Flush(12, 8) != KErrArgument)
+        return KErrCorrupt;
+
+    if (cache.Address(0) != NULL)
+        return KErrCorrupt;
+
+    if (cache.Flush(0, 4) != KErrNone ||
+        cache.Address(0) == NULL ||
+        cache.Address(4) != NULL)
+        return KErrCorrupt;
+
+    if (cache.Flush(4, 4) != KErrNone ||
+        cache.Address(4) == NULL)
+        return KErrCorrupt;
+
+    if (cache.Flush(8, 8) != KErrNone ||
+        cache.Address(12) == NULL ||
+        cache.Address(16) != NULL)
+        return KErrCorrupt;
+
+    cache.Reset();
+    if (cache.Used() != 0 ||
+        cache.Address(0) != NULL ||
+        cache.Address(4) != NULL)
+        return KErrCorrupt;
+
+    cache.Close();
+    if (cache.Capacity() != 0 ||
+        cache.Used() != 0 ||
+        cache.Address(0) != NULL)
+        return KErrCorrupt;
+
+    return KErrNone;
+}
