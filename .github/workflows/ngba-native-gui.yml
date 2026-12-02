@@ -1,4 +1,5 @@
 
+# Build trigger: verify the latest N-GBA v6 source and SIS packaging.
 name: N-GBA - Nokia E6 Native GUI
 
 on:
