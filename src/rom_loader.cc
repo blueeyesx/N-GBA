@@ -491,6 +491,11 @@ TInt NgbaLoadRom(
         fileSize
     );
 
+    TBuf<64> selfTestStageLog;
+    selfTestStageLog.Copy(_L("DIAG: CPU SELFTEST STAGE: "));
+    selfTestStageLog.AppendNum(NgbaCpuSelfTestLastStage());
+    WriteConfigLog(selfTestStageLog);
+
     TBuf<64> selfTestLog;
     selfTestLog.Copy(_L("DIAG: CPU SELFTEST RESULT: "));
     selfTestLog.AppendNum(error);
