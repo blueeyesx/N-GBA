@@ -31,6 +31,13 @@ void NgbaScreenViewShutdown();
 // Kode error terakhir dari inisialisasi (untuk ditampilkan di layar).
 TInt NgbaScreenViewError();
 
+// Mengambil dan mereset statistik konversi framebuffer serta BitBlt.
+void NgbaScreenViewGetPerformanceTicks(
+    TUint32& aConvertTicks,
+    TUint32& aBlitTicks,
+    TUint32& aDrawCount
+);
+
 // Menggambar framebuffer GBA + tombol sentuh ke Window Server.
 // aPressedMask = tombol yang sedang ditekan (untuk sorotan).
 void NgbaScreenViewDraw(
