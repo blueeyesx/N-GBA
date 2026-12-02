@@ -14,6 +14,9 @@ namespace
     // pembagian/perkalian koordinat pada setiap piksel setiap frame.
     TUint8 gScaleX[KScaledWidth];
     TUint8 gScaleY[KScaledHeight];
+    TUint16 gScaleXStart[KGbaScreenWidth];
+    TUint16 gScaleXEnd[KGbaScreenWidth];
+    TUint32 gScaledRow[KScaledWidth];
 
     // Profiling redraw terpisah dari emulasi CPU/PPU.
     TUint32 gConvertPerfTicks = 0;
@@ -224,25 +227,47 @@ namespace
             aGc.DiscardFont();
     }
 
-    // Mengubah framebuffer RGB555 menjadi bitmap XRGB8888 640x426 siap-BitBlt.
+    // Mengubah RGB555 menjadi XRGB8888 640x426 dengan hasil
+    // nearest-neighbour yang sama. Konversi warna dilakukan per piksel
+    // sumber, lalu piksel hasil diperluas secara horizontal dan vertikal.
     TBool ConvertFrame()
     {
         const TUint16* source = NgbaPpuGetFrameBufferRgb555();
         if (source == NULL || gFrameBitmap == NULL) return EFalse;
+
         gFrameBitmap->LockHeap();
         TUint8* base = reinterpret_cast<TUint8*>(gFrameBitmap->DataAddress());
-        if (base == NULL) { gFrameBitmap->UnlockHeap(); return EFalse; }
+        if (base == NULL) {
+            gFrameBitmap->UnlockHeap();
+            return EFalse;
+        }
+
         const TInt stride = gFrameBitmap->DataStride();
+        TInt previousSourceY = -1;
+
         for (TInt y = 0; y < KScaledHeight; ++y) {
-            const TUint16* src =
-                source + gScaleY[y] * KGbaScreenWidth;
+            const TInt sourceY = gScaleY[y];
+
+            // Buat ulang baris hanya saat baris sumber berubah.
+            if (sourceY != previousSourceY) {
+                const TUint16* src = source + sourceY * KGbaScreenWidth;
+
+                for (TInt sx = 0; sx < KGbaScreenWidth; ++sx) {
+                    const TUint32 color = gColorLut[src[sx] & 0x7FFFu];
+                    const TInt start = gScaleXStart[sx];
+                    const TInt end = gScaleXEnd[sx];
+
+                    for (TInt dx = start; dx < end; ++dx)
+                        gScaledRow[dx] = color;
+                }
+                previousSourceY = sourceY;
+            }
+
             TUint32* dst =
                 reinterpret_cast<TUint32*>(base + y * stride);
-
-            for (TInt x = 0; x < KScaledWidth; ++x) {
-                dst[x] = gColorLut[src[gScaleX[x]] & 0x7FFFu];
-            }
+            Mem::Copy(dst, gScaledRow, KScaledWidth * sizeof(TUint32));
         }
+
         gFrameBitmap->UnlockHeap();
         return ETrue;
     }
@@ -293,6 +318,17 @@ TInt NgbaScreenViewInitialize()
     for (TInt x = 0; x < KScaledWidth; ++x) {
         gScaleX[x] = static_cast<TUint8>(
             (x * KGbaScreenWidth) / KScaledWidth
+        );
+    }
+    // Batas rentang tujuan untuk setiap piksel sumber. Ini identik
+    // dengan nearest-neighbour lama, tetapi LUT dibaca hanya 240 kali/baris.
+    for (TInt x = 0; x < KGbaScreenWidth; ++x) {
+        gScaleXStart[x] = static_cast<TUint16>(
+            (x * KScaledWidth + KGbaScreenWidth - 1) / KGbaScreenWidth
+        );
+        gScaleXEnd[x] = static_cast<TUint16>(
+            ((x + 1) * KScaledWidth + KGbaScreenWidth - 1) /
+            KGbaScreenWidth
         );
     }
     for (TInt y = 0; y < KScaledHeight; ++y) {
