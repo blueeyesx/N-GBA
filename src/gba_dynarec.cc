@@ -341,6 +341,39 @@ TBool NgbaDynarecEvaluateOperand2(
     }
 }
 
+TBool NgbaDynarecEvaluateCondition(
+    TUint32 aCondition,
+    TUint32 aNzcv,
+    TBool& aPassed
+)
+{
+    const TBool n = (aNzcv & 0x80000000u) != 0;
+    const TBool z = (aNzcv & 0x40000000u) != 0;
+    const TBool c = (aNzcv & 0x20000000u) != 0;
+    const TBool v = (aNzcv & 0x10000000u) != 0;
+
+    switch (aCondition)
+    {
+    case 0x0: aPassed = z; break;                 // EQ
+    case 0x1: aPassed = !z; break;                // NE
+    case 0x2: aPassed = c; break;                 // CS/HS
+    case 0x3: aPassed = !c; break;                // CC/LO
+    case 0x4: aPassed = n; break;                 // MI
+    case 0x5: aPassed = !n; break;                // PL
+    case 0x6: aPassed = v; break;                 // VS
+    case 0x7: aPassed = !v; break;                // VC
+    case 0x8: aPassed = c && !z; break;           // HI
+    case 0x9: aPassed = !c || z; break;           // LS
+    case 0xA: aPassed = n == v; break;            // GE
+    case 0xB: aPassed = n != v; break;            // LT
+    case 0xC: aPassed = !z && (n == v); break;    // GT
+    case 0xD: aPassed = z || (n != v); break;     // LE
+    case 0xE: aPassed = ETrue; break;             // AL
+    default: aPassed = EFalse; return EFalse;     // 0xF is not a normal condition
+    }
+    return ETrue;
+}
+
 TBool NgbaDynarecEvaluateLogical(
     TUint32 aOpcode,
     TUint32 aLeft,
@@ -706,6 +739,38 @@ TInt NgbaDynarecRunDecoderSelfTests()
             }
         }
     }
+
+    // Differentially test all 15 ordinary ARM conditions over every
+    // possible NZCV bit pattern against the interpreter condition helper.
+    for (TInt flags = 0; flags < 16; ++flags)
+    {
+        const TUint32 nzcv =
+            ((flags & 8) ? 0x80000000u : 0u) |
+            ((flags & 4) ? 0x40000000u : 0u) |
+            ((flags & 2) ? 0x20000000u : 0u) |
+            ((flags & 1) ? 0x10000000u : 0u);
+        for (TInt condition = 0; condition < 15; ++condition)
+        {
+            TBool referencePassed = EFalse;
+            TBool dynarecPassed = EFalse;
+            referenceCpu.cpsr = nzcv | 0x1Fu;
+            referencePassed = NgbaCpuConditionPassedForTest(
+                referenceCpu.cpsr, static_cast<TUint32>(condition)
+            );
+            if (!NgbaDynarecEvaluateCondition(
+                    static_cast<TUint32>(condition), nzcv,
+                    dynarecPassed) ||
+                dynarecPassed != referencePassed)
+                return KErrCorrupt;
+        }
+    }
+
+    // ARM condition 0xF is an unconditional-extension encoding, not
+    // an ordinary condition code; keep it outside this evaluator.
+    TBool invalidConditionPassed = ETrue;
+    if (NgbaDynarecEvaluateCondition(15u, 0u, invalidConditionPassed) ||
+        invalidConditionPassed)
+        return KErrCorrupt;
 
     // Register-specified shifts remain unsupported.
     if (NgbaDynarecEvaluateOperand2(
