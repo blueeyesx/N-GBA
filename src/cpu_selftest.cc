@@ -50,8 +50,16 @@ TInt NgbaCpuRunSelfTests(
     if (aRestoreRomSize <= 0)
         return KErrArgument;
 
+    // Code cache bersifat opsional; kegagalan alokasi tidak boleh
+    // menghalangi ROM berjalan melalui Interpreter.
+    TInt result = NgbaDynarecRunCodeCacheSelfTests();
+    if (result == KErrNotSupported)
+        result = KErrNone;
+    if (result != KErrNone)
+        return result;
+
     // Decoder test tidak menyentuh CPU state atau memory bus game.
-    TInt result = NgbaDynarecRunDecoderSelfTests();
+    result = NgbaDynarecRunDecoderSelfTests();
     if (result != KErrNone)
         return result;
 
