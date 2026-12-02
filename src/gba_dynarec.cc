@@ -1017,13 +1017,14 @@ TInt NgbaDynarecRunDecoderSelfTests()
                     (static_cast<TUint32>(condition) << 28) |
                     (testCase.instruction & 0x0FFFFFFFu);
 
-                TUint32 expectedFlags = 0;
+                TUint32 referenceFlags = 0;
+                TUint32 dynarecFlags = 0;
                 TUint32 expectedResult = 0;
                 if (!NgbaCpuEvaluateLogicalForTest(
                         testCase.opcode, testCase.left, testCase.right,
                         (nzcv & 0x20000000u) != 0,
                         (nzcv & 0x10000000u) != 0,
-                        expectedFlags))
+                        referenceFlags))
                     return KErrCorrupt;
 
                 // The immediate is unrotated (#15), so shifter carry is
@@ -1032,7 +1033,8 @@ TInt NgbaDynarecRunDecoderSelfTests()
                         testCase.opcode, testCase.left, testCase.right,
                         (nzcv & 0x20000000u) != 0,
                         (nzcv & 0x10000000u) != 0,
-                        expectedResult, expectedFlags))
+                        expectedResult, dynarecFlags) ||
+                    dynarecFlags != referenceFlags)
                     return KErrCorrupt;
 
                 if (NgbaCpuExecuteArmForTest(
