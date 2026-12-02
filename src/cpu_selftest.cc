@@ -23,7 +23,13 @@ namespace
         0x02, 0x20, 0x41, 0xE2,
         0x00, 0x20, 0x83, 0xE5,
         0x00, 0x40, 0x93, 0xE5,
-        0x06, 0x00, 0x54, 0xE3
+        0x06, 0x00, 0x54, 0xE3,
+        // MOV r5, #0x80000000 (immediate rotate).
+        0x02, 0x51, 0xA0, 0xE3,
+        // MOV r6, r5, LSL #1.
+        0x85, 0x60, 0xA0, 0xE1,
+        // MOV r7, r6, RRX. Carry is set by the preceding CMP.
+        0x66, 0x70, 0xA0, 0xE1
     };
 
     TBool CheckRegister(
@@ -62,7 +68,7 @@ TInt NgbaCpuRunSelfTests(
         // r3 menunjuk ke EWRAM.
         cpu.r[3] = KEwramTestAddress;
 
-        for (TInt i = 0; i < 6; ++i)
+        for (TInt i = 0; i < 9; ++i)
         {
             result = NgbaCpuStep(cpu);
 
@@ -82,6 +88,12 @@ TInt NgbaCpuRunSelfTests(
             else if (!CheckRegister(cpu, 2, 6))
                 result = KErrCorrupt;
             else if (!CheckRegister(cpu, 4, 6))
+                result = KErrCorrupt;
+            else if (!CheckRegister(cpu, 5, 0x80000000u))
+                result = KErrCorrupt;
+            else if (!CheckRegister(cpu, 6, 0u))
+                result = KErrCorrupt;
+            else if (!CheckRegister(cpu, 7, 0x80000000u))
                 result = KErrCorrupt;
             else if (
                 NgbaMemoryRead32(KEwramTestAddress) != 6
