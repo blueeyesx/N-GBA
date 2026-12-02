@@ -3357,6 +3357,15 @@ TUint32 NgbaCpuEvaluateArithmeticForTest(
     return result;
 }
 
+// Expose the interpreter's ARM condition decoder as a read-only test oracle.
+TBool NgbaCpuConditionPassedForTest(
+    TUint32 aCpsr,
+    TUint32 aCondition
+)
+{
+    return ConditionPassed(aCpsr, aCondition);
+}
+
 // Reference logical evaluator follows ExecuteArm's logical flag path:
 // N/Z from result, C from Operand2 shifter, V preserved from incoming CPSR.
 TUint32 NgbaCpuEvaluateLogicalForTest(
