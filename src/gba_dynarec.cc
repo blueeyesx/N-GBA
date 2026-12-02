@@ -5,6 +5,7 @@
 namespace
 {
     const TInt KArmInstructionSize = 4;
+    TInt gNgbaDynarecDecoderSelfTestStage = 0;
 
     TNgbaArmIrOpcode DecodeDataOpcode(TInt aOpcode)
     {
@@ -543,10 +544,17 @@ TInt NgbaDynarecBuildArmIrBlock(
     return count;
 }
 
+TInt NgbaDynarecDecoderSelfTestLastStage()
+{
+    return gNgbaDynarecDecoderSelfTestStage;
+}
+
 TInt NgbaDynarecRunDecoderSelfTests()
 {
+    gNgbaDynarecDecoderSelfTestStage = 1;
     TNgbaArmDecodedInstruction decoded;
 
+    gNgbaDynarecDecoderSelfTestStage = 2;
     // MOV r0, #1
     if (NgbaDynarecDecodeArm(
             0x08000000u, 0xE3A00001u, decoded) != ENgbaArmIrSupported)
@@ -556,6 +564,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
         decoded.condition != 14u || decoded.setFlags)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 3;
     // ADD r1, r0, #2
     if (NgbaDynarecDecodeArm(
             0x08000004u, 0xE2801002u, decoded) != ENgbaArmIrSupported)
@@ -564,16 +573,19 @@ TInt NgbaDynarecRunDecoderSelfTests()
         decoded.rn != 0 || decoded.rd != 1)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 4;
     // CMP r0, #3 must remain interpreter fallback (flags).
     if (NgbaDynarecDecodeArm(
             0x08000008u, 0xE3500003u, decoded) != ENgbaArmIrFallback)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 5;
     // LDR r0, [r1] is not data-processing IR.
     if (NgbaDynarecDecodeArm(
             0x0800000Cu, 0xE5910000u, decoded) != ENgbaArmIrFallback)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 6;
     // ARM immediate rotation: MOV r0, #0x80000000 (ROR #2 of 2).
     TUint32 registers[16] = { 0 };
     TUint32 operandResult = 0;
@@ -584,6 +596,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
         operandResult != 0x80000000u || !operandCarry)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 7;
     // LSL #0 preserves both the value and incoming carry.
     registers[1] = 0x12345678u;
     if (!NgbaDynarecEvaluateOperand2(
@@ -592,6 +605,7 @@ TInt NgbaDynarecRunDecoderSelfTests()
         operandResult != 0x12345678u || !operandCarry)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 8;
     // RRX inserts carry into bit 31 and exports bit 0.
     if (!NgbaDynarecEvaluateOperand2(
             0xE1A00061u, registers, ETrue,
@@ -599,8 +613,11 @@ TInt NgbaDynarecRunDecoderSelfTests()
         operandResult != 0x891A2B3Cu || operandCarry)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 9;
     // Differential tests against the interpreter's own ARM7TDMI
+    gNgbaDynarecDecoderSelfTestStage = 10;
     // barrel-shifter implementation. Keep the generated patterns
+    gNgbaDynarecDecoderSelfTestStage = 11;
     // deterministic so failures are reproducible on the target phone.
     TNgbaCpuState referenceCpu;
     NgbaCpuReset(referenceCpu);
@@ -765,7 +782,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 12;
     // Differential arithmetic tests: ADD, SUB, ADC, SBC, reverse forms,
+    gNgbaDynarecDecoderSelfTestStage = 13;
     // CMP and CMN. Compare both result and NZCV against the interpreter.
     const TUint32 arithmeticOpcodes[] = { 2u, 3u, 4u, 5u, 6u, 7u, 10u, 11u };
     for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
@@ -797,8 +816,11 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 14;
     // Differential tests for AND/EOR/TST/TEQ/ORR/MOV/BIC/MVN.
+    gNgbaDynarecDecoderSelfTestStage = 15;
     // TST and TEQ update flags only (no destination register write).
+    gNgbaDynarecDecoderSelfTestStage = 16;
     // All logical operations take C from Operand2 and preserve incoming V.
     const TUint32 logicalOpcodes[] = { 0u, 1u, 8u, 9u, 12u, 13u, 14u, 15u };
     for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
@@ -835,7 +857,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 17;
     // Differentially test all 15 ordinary ARM conditions over every
+    gNgbaDynarecDecoderSelfTestStage = 18;
     // possible NZCV bit pattern against the interpreter condition helper.
     for (TInt flags = 0; flags < 16; ++flags)
     {
@@ -860,8 +884,11 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 19;
     // Exercise condition gating through the real interpreter ExecuteArm path.
+    gNgbaDynarecDecoderSelfTestStage = 20;
     // MOV r2, #0x5A is memory-free and must leave every CPU field unchanged
+    gNgbaDynarecDecoderSelfTestStage = 21;
     // when its condition fails; when it passes, only r2 changes.
     for (TInt flags = 0; flags < 16; ++flags)
     {
@@ -937,8 +964,11 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 22;
     // Conditional arithmetic integration through the production interpreter.
+    gNgbaDynarecDecoderSelfTestStage = 23;
     // ADDS, SUBS, ADCS and CMP exercise result/flag updates; a failed condition
+    gNgbaDynarecDecoderSelfTestStage = 24;
     // must leave every CPU field untouched.
     struct TConditionalArithmeticCase
     {
@@ -1051,7 +1081,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 25;
     // Conditional logical integration through the production interpreter.
+    gNgbaDynarecDecoderSelfTestStage = 26;
     // ANDS, EORS, ORRS, MOVS, TST and TEQ verify result/flag behavior.
     struct TConditionalLogicalCase
     {
@@ -1176,7 +1208,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 27;
     // Conditional shifted-register MOVS integration through the interpreter.
+    gNgbaDynarecDecoderSelfTestStage = 28;
     // Covers LSL, LSR #32, ASR #32 and ROR #8 operand2 semantics.
     struct TConditionalShiftCase
     {
@@ -1302,8 +1336,11 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 29;
     // Conditional register-specified shifts: exercise every ordinary
+    gNgbaDynarecDecoderSelfTestStage = 30;
     // condition and NZCV pattern through the production Interpreter.
+    gNgbaDynarecDecoderSelfTestStage = 31;
     // Dynarec Operand2 intentionally remains fallback for these encodings.
     const TUint32 conditionalShiftValues[] =
     {
@@ -1437,9 +1474,13 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 32;
     // Arithmetic data-processing instructions with register-specified
+    gNgbaDynarecDecoderSelfTestStage = 33;
     // shifted Operand2. Cross-check both evaluators and the real Interpreter
+    gNgbaDynarecDecoderSelfTestStage = 34;
     // for carry/overflow boundary values across every condition and NZCV state.
+    gNgbaDynarecDecoderSelfTestStage = 35;
     // These encodings intentionally remain on the Interpreter fallback path.
     struct TShiftArithmeticVector
     {
@@ -1603,7 +1644,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 36;
     // Every arithmetic register-shift encoding must continue to decode
+    gNgbaDynarecDecoderSelfTestStage = 37;
     // as fallback until the native backend implements register shifts.
     for (TInt opIndex = 0; opIndex < 8; ++opIndex)
     {
@@ -1622,25 +1665,30 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    gNgbaDynarecDecoderSelfTestStage = 38;
     // ARM condition 0xF is an unconditional-extension encoding, not
+    gNgbaDynarecDecoderSelfTestStage = 39;
     // an ordinary condition code; keep it outside this evaluator.
     TBool invalidConditionPassed = ETrue;
     if (NgbaDynarecEvaluateCondition(15u, 0u, invalidConditionPassed) ||
         invalidConditionPassed)
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 40;
     // Register-specified shifts remain unsupported.
     if (NgbaDynarecEvaluateOperand2(
             0xE1A00111u, registers, EFalse,
             operandResult, operandCarry))
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 41;
     // Branch and BX are block terminators.
     if (!NgbaDynarecArmEndsBlock(0xEA000000u))
         return KErrCorrupt;
     if (!NgbaDynarecArmEndsBlock(0xE12FFF1Eu))
         return KErrCorrupt;
 
+    gNgbaDynarecDecoderSelfTestStage = 42;
     // Ordinary MOV/ADD are not block terminators.
     if (NgbaDynarecArmEndsBlock(0xE3A00001u) ||
         NgbaDynarecArmEndsBlock(0xE2801002u))
