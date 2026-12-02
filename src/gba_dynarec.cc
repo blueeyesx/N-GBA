@@ -1487,11 +1487,19 @@ TInt NgbaDynarecRunDecoderSelfTests()
                     const TBool arithmeticCarry =
                         usesCarry && ((nzcv & 0x20000000u) != 0);
 
+                    TUint32 referenceFlags = 0;
+                    const TUint32 referenceResult =
+                        NgbaCpuEvaluateArithmeticForTest(
+                            opcode, referenceState.r[0], shiftedRight,
+                            arithmeticCarry, referenceFlags
+                        );
                     TUint32 expectedFlags = 0;
                     TUint32 expectedResult = 0;
                     if (!NgbaDynarecEvaluateArithmetic(
                             opcode, referenceState.r[0], shiftedRight,
-                            arithmeticCarry, expectedResult, expectedFlags))
+                            arithmeticCarry, expectedResult, expectedFlags) ||
+                        expectedResult != referenceResult ||
+                        expectedFlags != referenceFlags)
                         return KErrCorrupt;
 
                     for (TInt condition = 0; condition < 15; ++condition)
@@ -1566,6 +1574,25 @@ TInt NgbaDynarecRunDecoderSelfTests()
                     }
                 }
             }
+        }
+    }
+
+    // Every arithmetic register-shift encoding must continue to decode
+    // as fallback until the native backend implements register shifts.
+    for (TInt opIndex = 0; opIndex < 8; ++opIndex)
+    {
+        for (TInt shiftType = 0; shiftType < 4; ++shiftType)
+        {
+            const TUint32 opcode = shiftedArithmeticOpcodes[opIndex];
+            const TInt destination = (opcode < 8u) ? 2 : 0;
+            const TUint32 instruction =
+                0xE0100C11u |
+                (opcode << 21) |
+                (static_cast<TUint32>(destination) << 12) |
+                (static_cast<TUint32>(shiftType) << 5);
+            if (NgbaDynarecDecodeArm(
+                    0x08000000u, instruction, decoded) != ENgbaArmIrFallback)
+                return KErrCorrupt;
         }
     }
 
