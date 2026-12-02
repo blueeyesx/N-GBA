@@ -942,7 +942,8 @@ TInt NgbaDynarecRunDecoderSelfTests()
                             gatedCpu.r[reg] != beforeRegisters[reg])
                             return KErrCorrupt;
                     }
-                    if ((gatedCpu.cpsr & 0xF0000000u) != expectedFlags ||
+                    if (gatedCpu.cpsr !=
+                            ((beforeCpsr & 0x0FFFFFFFu) | expectedFlags) ||
                         gatedCpu.thumb != beforeThumb ||
                         gatedCpu.halted != beforeHalted ||
                         gatedCpu.cycles != beforeCycles ||
