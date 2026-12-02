@@ -467,13 +467,30 @@ TInt NgbaLoadRom(
     if (!IsValidGameCode(header + 0xAC))
         return KErrCorrupt;
 
-    // Buka ROM dari file menggunakan cache 4 KB.
-        // Buka ROM game pada Memory Bus.
+    // Game code sudah tersedia dari header. Baca konfigurasi sebelum
+    // inisialisasi memory agar tipe save benar saat file .sav dibuka.
+    gGameCode.Copy(header + 0xAC, 4);
+    LoadGameConfig();
+
+    TInt configuredSaveType = -1;
+
+    if (gGameConfig.found)
+    {
+        if (gGameConfig.flashRomSize >= 128 * 1024)
+            configuredSaveType = 2; // Flash 128 KB
+        else if (gGameConfig.flashRomSize >= 64 * 1024)
+            configuredSaveType = 1; // Flash 64 KB
+        else if (gGameConfig.flashRomSize == 32 * 1024)
+            configuredSaveType = 0; // SRAM 32 KB
+    }
+
+    // Buka ROM dari file menggunakan cache 4 KB dan tipe save final.
     WriteConfigLog(_L("DIAG: ROM MEMORY INIT START"));
 
     error = NgbaMemoryInitFile(
         aPath,
-        fileSize
+        fileSize,
+        configuredSaveType
     );
 
     if (error != KErrNone) {
@@ -513,8 +530,6 @@ TInt NgbaLoadRom(
 
     WriteConfigLog(_L("DIAG: COPY GAME CODE START"));
 
-    gGameCode.Copy(header + 0xAC, 4);
-
     WriteConfigLog(_L("DIAG: COPY GAME CODE OK"));
 
     WriteConfigLog(_L("DIAG: OUTPUT ROM INFO START"));
@@ -523,10 +538,6 @@ TInt NgbaLoadRom(
     aGameCode.Copy(gGameCode);
 
     WriteConfigLog(_L("DIAG: OUTPUT ROM INFO OK"));
-
-    WriteConfigLog(_L("DIAG: LOAD GAME CONFIG START"));
-
-    LoadGameConfig();
 
     WriteConfigLog(_L("DIAG: LOAD GAME CONFIG OK"));
 
