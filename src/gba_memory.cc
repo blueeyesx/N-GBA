@@ -1471,6 +1471,31 @@ void NgbaMemoryWrite16(
         return;
     }
 
+    // Jalur cepat untuk penulisan RAM internal.
+    // EWRAM/IWRAM tidak memiliki efek samping register seperti I/O.
+    if (gReady)
+    {
+        TUint32 offset;
+
+        switch (aAddress >> 24)
+        {
+        case 0x02:
+            offset = aAddress & (KEwramSize - 1);
+            gEwram[offset] = static_cast<TUint8>(aValue);
+            gEwram[offset + 1] = static_cast<TUint8>(aValue >> 8);
+            return;
+
+        case 0x03:
+            offset = aAddress & (KIwramSize - 1);
+            gIwram[offset] = static_cast<TUint8>(aValue);
+            gIwram[offset + 1] = static_cast<TUint8>(aValue >> 8);
+            return;
+
+        default:
+            break;
+        }
+    }
+
     WriteMemoryByte(
         aAddress,
         static_cast<TUint8>(aValue)
@@ -1493,6 +1518,34 @@ void NgbaMemoryWrite32(
     {
         NgbaPpuWriteIo32(aAddress, aValue);
         return;
+    }
+
+    // Jalur cepat untuk penulisan RAM internal.
+    if (gReady)
+    {
+        TUint32 offset;
+
+        switch (aAddress >> 24)
+        {
+        case 0x02:
+            offset = aAddress & (KEwramSize - 1);
+            gEwram[offset] = static_cast<TUint8>(aValue);
+            gEwram[offset + 1] = static_cast<TUint8>(aValue >> 8);
+            gEwram[offset + 2] = static_cast<TUint8>(aValue >> 16);
+            gEwram[offset + 3] = static_cast<TUint8>(aValue >> 24);
+            return;
+
+        case 0x03:
+            offset = aAddress & (KIwramSize - 1);
+            gIwram[offset] = static_cast<TUint8>(aValue);
+            gIwram[offset + 1] = static_cast<TUint8>(aValue >> 8);
+            gIwram[offset + 2] = static_cast<TUint8>(aValue >> 16);
+            gIwram[offset + 3] = static_cast<TUint8>(aValue >> 24);
+            return;
+
+        default:
+            break;
+        }
     }
 
     WriteMemoryByte(
