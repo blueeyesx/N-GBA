@@ -1,0 +1,42 @@
+name: Extract N-GBA v6 archive
+
+on:
+  push:
+    branches:
+      - N-GBA-v6
+    paths:
+      - .github/workflows/extract-n gba-v6.yml
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: N-GBA-v6
+          fetch-depth: 0
+      - name: Extract archive and replace branch contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+          test -n "$ARCHIVE"
+          mkdir -p /tmp/ngba-v6-source
+          unzip -q "$ARCHIVE" -d /tmp/ngba-v6-source
+          SOURCE_DIR="$(find /tmp/ngba-v6-source -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          test -n "$SOURCE_DIR"
+          git ls-files -z | xargs -0 -r git rm -f
+          cp -a "$SOURCE_DIR"/. .
+          rm -f ./*.zip
+          rm -f ".github/workflows/extract-n gba-v6.yml"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted changes to commit."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Extract N-GBA v6 source archive"
+          git push origin HEAD:N-GBA-v6
