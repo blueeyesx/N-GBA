@@ -1389,7 +1389,16 @@ TInt NgbaDynarecRunDecoderSelfTests()
                         if (shouldExecute)
                         {
                             if (executionState.r[2] != referenceResult ||
-                                (executionState.cpsr & 0xF0000000u) != expectedFlags)
+                                (executionState.cpsr & 0xF0000000u) != expectedFlags ||
+                                (executionState.cpsr & 0x0FFFFFFFu) !=
+                                    (beforeCpsr & 0x0FFFFFFFu) ||
+                                executionState.thumb != referenceState.thumb ||
+                                executionState.halted != referenceState.halted ||
+                                executionState.cycles != referenceState.cycles ||
+                                executionState.lastAddress != referenceState.lastAddress ||
+                                executionState.lastOpcode != referenceState.lastOpcode ||
+                                executionState.lastInstructionSize !=
+                                    referenceState.lastInstructionSize)
                                 return KErrCorrupt;
                             for (TInt reg = 0; reg < 16; ++reg)
                             {
