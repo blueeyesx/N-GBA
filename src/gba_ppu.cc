@@ -83,6 +83,9 @@ namespace
     TBool gRenderEnabled = ETrue;
     TUint32 gCpuPerfTicks = 0;
     TUint32 gPpuPerfTicks = 0;
+    TUint32 gStepPerfTicks = 0;
+    TUint32 gTimerPerfTicks = 0;
+    TUint32 gAudioPerfTicks = 0;
 
     // Tabel ukuran sprite [shape][size] -> lebar & tinggi dalam piksel.
     const TInt KObjWidthTable[3][4] =
@@ -151,21 +154,31 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
             }
         }
 
+        const TUint32 stepStart = static_cast<TUint32>(User::FastCounter());
         const TInt status = NgbaCpuStep(aCpu);
+        gStepPerfTicks += static_cast<TUint32>(User::FastCounter()) - stepStart;
 
         if (status != ENgbaCpuOk)
         {
             const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
+            TUint32 phaseStart = static_cast<TUint32>(User::FastCounter());
             NgbaMemoryTickTimers(elapsed);
+            gTimerPerfTicks += static_cast<TUint32>(User::FastCounter()) - phaseStart;
+            phaseStart = static_cast<TUint32>(User::FastCounter());
             NgbaAudioTickCycles(elapsed);
+            gAudioPerfTicks += static_cast<TUint32>(User::FastCounter()) - phaseStart;
             gCpuPerfTicks += static_cast<TUint32>(User::FastCounter()) - perfStart;
             return status;
         }
     }
 
     const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
+    TUint32 phaseStart = static_cast<TUint32>(User::FastCounter());
     NgbaMemoryTickTimers(elapsed);
+    gTimerPerfTicks += static_cast<TUint32>(User::FastCounter()) - phaseStart;
+    phaseStart = static_cast<TUint32>(User::FastCounter());
     NgbaAudioTickCycles(elapsed);
+    gAudioPerfTicks += static_cast<TUint32>(User::FastCounter()) - phaseStart;
     gCpuPerfTicks += static_cast<TUint32>(User::FastCounter()) - perfStart;
 
     return ENgbaCpuOk;
@@ -1234,6 +1247,9 @@ TInt NgbaPpuRunFrame(TNgbaCpuState& aCpu)
 {
     gCpuPerfTicks = 0;
     gPpuPerfTicks = 0;
+    gStepPerfTicks = 0;
+    gTimerPerfTicks = 0;
+    gAudioPerfTicks = 0;
     gPpu.internalX[0] = gPpu.bgAffX[0];
     gPpu.internalY[0] = gPpu.bgAffY[0];
     gPpu.internalX[1] = gPpu.bgAffX[1];
@@ -1316,10 +1332,14 @@ void NgbaPpuSetRenderEnabled(TBool aEnabled)
     gRenderEnabled = aEnabled;
 }
 
-void NgbaPpuGetPerformanceTicks(TUint32& aCpuTicks, TUint32& aPpuTicks)
+void NgbaPpuGetPerformanceTicks(TUint32& aCpuTicks, TUint32& aPpuTicks,
+    TUint32& aStepTicks, TUint32& aTimerTicks, TUint32& aAudioTicks)
 {
     aCpuTicks = gCpuPerfTicks;
     aPpuTicks = gPpuPerfTicks;
+    aStepTicks = gStepPerfTicks;
+    aTimerTicks = gTimerPerfTicks;
+    aAudioTicks = gAudioPerfTicks;
 }
 
 TUint16 NgbaPpuGetDispCnt()
