@@ -97,6 +97,13 @@ TInt NgbaDynarecDecodeArm(
 
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction);
 
+// Evaluate ARM condition codes (0..14) against an NZCV value.
+TBool NgbaDynarecEvaluateCondition(
+    TUint32 aCondition,
+    TUint32 aNzcv,
+    TBool& aPassed
+);
+
 // Evaluate logical ARM data-processing operations and return NZCV bits.
 TBool NgbaDynarecEvaluateLogical(
     TUint32 aOpcode,
@@ -116,6 +123,12 @@ TBool NgbaDynarecEvaluateArithmetic(
     TBool aCarryIn,
     TUint32& aResult,
     TUint32& aNzcvOut
+);
+
+TBool NgbaDynarecEvaluateCondition(
+    TUint32 aCondition,
+    TUint32 aNzcv,
+    TBool& aPassed
 );
 
 TBool NgbaDynarecEvaluateOperand2(
