@@ -51,6 +51,16 @@ TUint32 NgbaCpuEvaluateArithmeticForTest(
     TUint32& aNzcvOut
 );
 
+// Reference evaluator for ARM logical data-processing operations.
+TUint32 NgbaCpuEvaluateLogicalForTest(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aShifterCarry,
+    TBool aOverflowIn,
+    TUint32& aNzcvOut
+);
+
 TUint32 NgbaCpuGetRegister(
     const TNgbaCpuState& aCpu,
     TInt aRegister
