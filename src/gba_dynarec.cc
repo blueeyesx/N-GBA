@@ -606,6 +606,38 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    // Differential arithmetic tests: ADD, SUB, ADC, SBC, reverse forms,
+    // CMP and CMN. Compare both result and NZCV against the interpreter.
+    const TUint32 arithmeticOpcodes[] = { 2u, 3u, 4u, 5u, 6u, 7u, 10u, 11u };
+    for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
+    {
+        const TBool carryIn = carryIndex ? ETrue : EFalse;
+        for (TInt opIndex = 0; opIndex < 8; ++opIndex)
+        {
+            for (TInt leftIndex = 0; leftIndex < 12; ++leftIndex)
+            {
+                for (TInt rightIndex = 0; rightIndex < 12; ++rightIndex)
+                {
+                    const TUint32 opcode = arithmeticOpcodes[opIndex];
+                    const TUint32 left = testValues[leftIndex];
+                    const TUint32 right = testValues[rightIndex];
+                    TUint32 referenceFlags = 0;
+                    TUint32 dynarecFlags = 0;
+                    const TUint32 referenceResult =
+                        NgbaCpuEvaluateArithmeticForTest(
+                            opcode, left, right, carryIn, referenceFlags
+                        );
+                    if (!NgbaDynarecEvaluateArithmetic(
+                            opcode, left, right, carryIn,
+                            operandResult, dynarecFlags) ||
+                        operandResult != referenceResult ||
+                        dynarecFlags != referenceFlags)
+                        return KErrCorrupt;
+                }
+            }
+        }
+    }
+
     // Register-specified shifts remain unsupported.
     if (NgbaDynarecEvaluateOperand2(
             0xE1A00111u, registers, EFalse,
