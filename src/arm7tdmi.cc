@@ -3366,6 +3366,17 @@ TBool NgbaCpuConditionPassedForTest(
     return ConditionPassed(aCpsr, aCondition);
 }
 
+// Run the production ARM instruction path without fetching or advancing PC.
+// Test callers use memory-free data-processing instructions only.
+TInt NgbaCpuExecuteArmForTest(
+    TNgbaCpuState& aCpu,
+    TUint32 aInstruction,
+    TUint32 aAddress
+)
+{
+    return ExecuteArm(aCpu, aInstruction, aAddress);
+}
+
 // Reference logical evaluator follows ExecuteArm's logical flag path:
 // N/Z from result, C from Operand2 shifter, V preserved from incoming CPSR.
 TUint32 NgbaCpuEvaluateLogicalForTest(
