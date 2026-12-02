@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - N-GBA-v6
-    paths:
-      - .github/workflows/extract-n gba-v6.yml
 
 permissions:
   contents: write
