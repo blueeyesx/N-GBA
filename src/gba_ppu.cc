@@ -136,6 +136,7 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
     const TUint32 perfStart = static_cast<TUint32>(User::FastCounter());
     const TUint32 startCycles = aCpu.cycles;
 
+    const TUint32 stepStart = static_cast<TUint32>(User::FastCounter());
     while (static_cast<TInt>(aCpu.cycles - startCycles) < aTargetCycles)
     {
         // CPU dalam keadaan Halt/IntrWait dan tidak ada IRQ yang menunggu:
@@ -154,12 +155,11 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
             }
         }
 
-        const TUint32 stepStart = static_cast<TUint32>(User::FastCounter());
         const TInt status = NgbaCpuStep(aCpu);
-        gStepPerfTicks += static_cast<TUint32>(User::FastCounter()) - stepStart;
 
         if (status != ENgbaCpuOk)
         {
+            gStepPerfTicks += static_cast<TUint32>(User::FastCounter()) - stepStart;
             const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
             TUint32 phaseStart = static_cast<TUint32>(User::FastCounter());
             NgbaMemoryTickTimers(elapsed);
@@ -172,6 +172,7 @@ TInt RunCpuCycles(TNgbaCpuState& aCpu, TInt aTargetCycles)
         }
     }
 
+    gStepPerfTicks += static_cast<TUint32>(User::FastCounter()) - stepStart;
     const TInt elapsed = static_cast<TInt>(aCpu.cycles - startCycles);
     TUint32 phaseStart = static_cast<TUint32>(User::FastCounter());
     NgbaMemoryTickTimers(elapsed);
