@@ -2233,11 +2233,21 @@ TInt RunWindowServer()
                                                 if ((gFrameCount % 120) == 0) {
                                                     TUint32 cpuTicks = 0;
                                                     TUint32 ppuTicks = 0;
-                                                    NgbaPpuGetPerformanceTicks(cpuTicks, ppuTicks);
-                                                    TBuf<96> perfLog;
-                                                    perfLog.Copy(_L("PERF CPU_TICKS:"));
+                                                    TUint32 stepTicks = 0;
+                                                    TUint32 timerTicks = 0;
+                                                    TUint32 audioTicks = 0;
+                                                    NgbaPpuGetPerformanceTicks(cpuTicks, ppuTicks,
+                                                        stepTicks, timerTicks, audioTicks);
+                                                    TBuf<160> perfLog;
+                                                    perfLog.Copy(_L("PERF CPU:"));
                                                     perfLog.AppendNum(static_cast<TInt>(cpuTicks));
-                                                    perfLog.Append(_L(" PPU_TICKS:"));
+                                                    perfLog.Append(_L(" STEP:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(stepTicks));
+                                                    perfLog.Append(_L(" TIMER:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(timerTicks));
+                                                    perfLog.Append(_L(" AUDIO:"));
+                                                    perfLog.AppendNum(static_cast<TInt>(audioTicks));
+                                                    perfLog.Append(_L(" PPU:"));
                                                     perfLog.AppendNum(static_cast<TInt>(ppuTicks));
                                                     perfLog.Append(_L(" FRAME:"));
                                                     perfLog.AppendNum(static_cast<TInt>(gFrameCount));
