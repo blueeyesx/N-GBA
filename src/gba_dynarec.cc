@@ -226,3 +226,48 @@ TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction)
 
     return EFalse;
 }
+
+TInt NgbaDynarecRunDecoderSelfTests()
+{
+    TNgbaArmDecodedInstruction decoded;
+
+    // MOV r0, #1
+    if (NgbaDynarecDecodeArm(
+            0x08000000u, 0xE3A00001u, decoded) != ENgbaArmIrSupported)
+        return KErrCorrupt;
+    if (decoded.opcode != ENgbaArmIrMov ||
+        decoded.rd != 0 || decoded.operand2 != 1u ||
+        decoded.condition != 14u || decoded.setFlags)
+        return KErrCorrupt;
+
+    // ADD r1, r0, #2
+    if (NgbaDynarecDecodeArm(
+            0x08000004u, 0xE2801002u, decoded) != ENgbaArmIrSupported)
+        return KErrCorrupt;
+    if (decoded.opcode != ENgbaArmIrAdd ||
+        decoded.rn != 0 || decoded.rd != 1)
+        return KErrCorrupt;
+
+    // CMP r0, #3 must remain interpreter fallback (flags).
+    if (NgbaDynarecDecodeArm(
+            0x08000008u, 0xE3500003u, decoded) != ENgbaArmIrFallback)
+        return KErrCorrupt;
+
+    // LDR r0, [r1] is not data-processing IR.
+    if (NgbaDynarecDecodeArm(
+            0x0800000Cu, 0xE5910000u, decoded) != ENgbaArmIrFallback)
+        return KErrCorrupt;
+
+    // Branch and BX are block terminators.
+    if (!NgbaDynarecArmEndsBlock(0xEA000000u))
+        return KErrCorrupt;
+    if (!NgbaDynarecArmEndsBlock(0xE12FFF1Eu))
+        return KErrCorrupt;
+
+    // Ordinary MOV/ADD are not block terminators.
+    if (NgbaDynarecArmEndsBlock(0xE3A00001u) ||
+        NgbaDynarecArmEndsBlock(0xE2801002u))
+        return KErrCorrupt;
+
+    return KErrNone;
+}
