@@ -97,6 +97,14 @@ TInt NgbaDynarecDecodeArm(
 
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction);
 
+TBool NgbaDynarecEvaluateOperand2(
+    TUint32 aInstruction,
+    const TUint32* aRegisters,
+    TBool aCarryIn,
+    TUint32& aResult,
+    TBool& aCarryOut
+);
+
 // Menguji pola decoding dasar tanpa mengubah CPU atau memory state.
 TInt NgbaDynarecRunDecoderSelfTests();
 
