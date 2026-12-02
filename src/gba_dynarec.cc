@@ -811,8 +811,18 @@ TInt NgbaDynarecRunDecoderSelfTests()
 
             if (shouldExecute)
             {
-                if (gatedCpu.r[2] != 0x5Au)
+                if (gatedCpu.r[2] != 0x5Au ||
+                    gatedCpu.cpsr != beforeCpsr ||
+                    gatedCpu.thumb != beforeThumb ||
+                    gatedCpu.halted != beforeHalted ||
+                    gatedCpu.cycles != beforeCycles ||
+                    gatedCpu.lastAddress != beforeLastAddress ||
+                    gatedCpu.lastOpcode != beforeLastOpcode ||
+                    gatedCpu.lastInstructionSize != beforeLastSize)
                     return KErrCorrupt;
+                for (TInt reg = 0; reg < 16; ++reg)
+                    if (reg != 2 && gatedCpu.r[reg] != beforeRegisters[reg])
+                        return KErrCorrupt;
             }
             else
             {
