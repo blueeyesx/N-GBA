@@ -422,7 +422,7 @@ jobs:
 
           if ! symbian app build --project "$PROJECT"; then
             echo "BUILD FAILED. Dumping ELF program headers for diagnosis."
-            find "$PROJECT/.symbian" -type f \\( -name '*.elf' -o -name '*.o' \\) -print
+            find "$PROJECT/.symbian" -type f -name '*.elf' -print
             while IFS= read -r ELF; do
               echo "===== ELF PROGRAM HEADERS: $ELF ====="
               readelf -lW "$ELF" || true
