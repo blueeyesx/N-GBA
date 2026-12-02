@@ -596,13 +596,36 @@ namespace
 
         RFile file;
 
-        if (file.Open(gRomFs, gSavePath, EFileRead | EFileShareReadersOnly)
-            != KErrNone)
+        TInt error = file.Open(
+            gRomFs,
+            gSavePath,
+            EFileRead | EFileShareReadersOnly
+        );
+
+        if (error != KErrNone)
             return;
 
-        TPtr8 des(gSave, 0, KSaveBytes);
-        file.Read(0, des, SaveFileSize());
+        TInt actualSize = 0;
+        error = file.Size(actualSize);
+
+        const TInt expectedSize = SaveFileSize();
+
+        if (error != KErrNone || actualSize != expectedSize)
+        {
+            file.Close();
+            return;
+        }
+
+        TPtr8 des(gSave, 0, expectedSize);
+        error = file.Read(0, des, expectedSize);
         file.Close();
+
+        // Jangan gunakan data parsial jika pembacaan gagal.
+        if (error != KErrNone || des.Length() != expectedSize)
+        {
+            memset(gSave, 0xFF, sizeof(gSave));
+            gSaveDirty = EFalse;
+        }
     }
 
     void FlushSaveFile()
@@ -1140,7 +1163,8 @@ TInt NgbaMemoryInit(
 
 TInt NgbaMemoryInitFile(
     const TDesC& aPath,
-    TInt aRomSize
+    TInt aRomSize,
+    TInt aSaveType
 )
 {
     if (aRomSize <= 0 ||
@@ -1190,8 +1214,13 @@ TInt NgbaMemoryInitFile(
 
     FlushRomCache();
 
-    // Tipe save (SRAM/Flash/EEPROM) dideteksi dari ROM, lalu muat file .sav.
+    // Deteksi otomatis tetap menjadi dasar. Konfigurasi game yang eksplisit
+    // mengalahkan hasil deteksi dan harus diterapkan sebelum membaca .sav.
     DetectSaveType();
+
+    if (aSaveType >= ESaveSram && aSaveType <= ESaveEeprom)
+        gSaveType = aSaveType;
+
     BuildSavePath(aPath);
     LoadSaveFile();
 
