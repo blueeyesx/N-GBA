@@ -90,6 +90,9 @@ TInt NgbaDynarecDecodeArm(
 
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction);
 
+// Menguji pola decoding dasar tanpa mengubah CPU atau memory state.
+TInt NgbaDynarecRunDecoderSelfTests();
+
 /*
  * API ini hanya menyiapkan metadata IR. Tidak menjalankan opcode,
  * tidak mengubah CPU state, dan belum memberi peningkatan FPS.
