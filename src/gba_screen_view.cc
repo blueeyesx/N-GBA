@@ -15,6 +15,11 @@ namespace
     TUint8 gScaleX[KScaledWidth];
     TUint8 gScaleY[KScaledHeight];
 
+    // Profiling redraw terpisah dari emulasi CPU/PPU.
+    TUint32 gConvertPerfTicks = 0;
+    TUint32 gBlitPerfTicks = 0;
+    TUint32 gDrawCount = 0;
+
     TBool gOwnsFbsSession = EFalse;
     TInt gInitError = KErrNotReady;
 
@@ -344,6 +349,20 @@ TInt NgbaScreenViewError()
     return gInitError;
 }
 
+void NgbaScreenViewGetPerformanceTicks(
+    TUint32& aConvertTicks,
+    TUint32& aBlitTicks,
+    TUint32& aDrawCount
+)
+{
+    aConvertTicks = gConvertPerfTicks;
+    aBlitTicks = gBlitPerfTicks;
+    aDrawCount = gDrawCount;
+    gConvertPerfTicks = 0;
+    gBlitPerfTicks = 0;
+    gDrawCount = 0;
+}
+
 void NgbaScreenViewSetStatus(const TDesC& aText)
 {
     gStatus.Copy(aText.Left(gStatus.MaxLength()));
@@ -413,9 +432,19 @@ void NgbaScreenViewDraw(
 
     const TRect gameRect = ComputeGameRect(size);
 
-    if (gFrameBitmap != NULL && ConvertFrame())
+    if (gFrameBitmap != NULL)
     {
-        aGc.BitBlt(gameRect.iTl, gFrameBitmap);
+        const TUint32 convertStart = static_cast<TUint32>(User::FastCounter());
+        const TBool converted = ConvertFrame();
+        gConvertPerfTicks += static_cast<TUint32>(User::FastCounter()) - convertStart;
+
+        if (converted)
+        {
+            const TUint32 blitStart = static_cast<TUint32>(User::FastCounter());
+            aGc.BitBlt(gameRect.iTl, gFrameBitmap);
+            gBlitPerfTicks += static_cast<TUint32>(User::FastCounter()) - blitStart;
+            ++gDrawCount;
+        }
     }
     else
     {
