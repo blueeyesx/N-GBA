@@ -3084,6 +3084,23 @@ namespace
     }
 }
 
+// Independent reference path: use the ARM7TDMI interpreter's own
+// barrel-shifter implementation for Dynarec differential tests.
+TUint32 NgbaCpuEvaluateOperand2ForTest(
+    const TNgbaCpuState& aCpu,
+    TUint32 aInstruction,
+    TUint32 aAddress,
+    TBool& aCarryOut
+)
+{
+    return DecodeOperand2(
+        aCpu,
+        aInstruction,
+        aAddress,
+        aCarryOut
+    );
+}
+
 // ---------------------------------------------------------
 // CPU RESET
 // ---------------------------------------------------------
