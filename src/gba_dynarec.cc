@@ -341,6 +341,33 @@ TBool NgbaDynarecEvaluateOperand2(
     }
 }
 
+TBool NgbaDynarecEvaluateLogical(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aShifterCarry,
+    TBool aOverflowIn,
+    TUint32& aResult,
+    TUint32& aNzcvOut
+)
+{
+    switch (aOpcode)
+    {
+    case 0: aResult = aLeft & aRight; break;
+    case 1: aResult = aLeft ^ aRight; break;
+    case 12: aResult = aLeft | aRight; break;
+    case 13: aResult = aRight; break;
+    case 14: aResult = aLeft & ~aRight; break;
+    case 15: aResult = ~aRight; break;
+    default: return EFalse;
+    }
+    aNzcvOut = (aResult & 0x80000000u) ? 0x80000000u : 0u;
+    if (aResult == 0) aNzcvOut |= 0x40000000u;
+    if (aShifterCarry) aNzcvOut |= 0x20000000u;
+    if (aOverflowIn) aNzcvOut |= 0x10000000u;
+    return ETrue;
+}
+
 TBool NgbaDynarecEvaluateArithmetic(
     TUint32 aOpcode,
     TUint32 aLeft,
@@ -633,6 +660,43 @@ TInt NgbaDynarecRunDecoderSelfTests()
                         operandResult != referenceResult ||
                         dynarecFlags != referenceFlags)
                         return KErrCorrupt;
+                }
+            }
+        }
+    }
+
+    // Differential tests for AND/EOR/ORR/MOV/BIC/MVN. Logical
+    // operations take C from Operand2 and preserve incoming V.
+    const TUint32 logicalOpcodes[] = { 0u, 1u, 12u, 13u, 14u, 15u };
+    for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
+    {
+        for (TInt overflowIndex = 0; overflowIndex < 2; ++overflowIndex)
+        {
+            for (TInt opIndex = 0; opIndex < 6; ++opIndex)
+            {
+                for (TInt leftIndex = 0; leftIndex < 12; ++leftIndex)
+                {
+                    for (TInt rightIndex = 0; rightIndex < 12; ++rightIndex)
+                    {
+                        const TUint32 opcode = logicalOpcodes[opIndex];
+                        const TUint32 left = testValues[leftIndex];
+                        const TUint32 right = testValues[rightIndex];
+                        const TBool shifterCarry = carryIndex ? ETrue : EFalse;
+                        const TBool overflowIn = overflowIndex ? ETrue : EFalse;
+                        TUint32 referenceFlags = 0;
+                        TUint32 dynarecFlags = 0;
+                        const TUint32 referenceResult =
+                            NgbaCpuEvaluateLogicalForTest(
+                                opcode, left, right, shifterCarry,
+                                overflowIn, referenceFlags
+                            );
+                        if (!NgbaDynarecEvaluateLogical(
+                                opcode, left, right, shifterCarry,
+                                overflowIn, operandResult, dynarecFlags) ||
+                            operandResult != referenceResult ||
+                            dynarecFlags != referenceFlags)
+                            return KErrCorrupt;
+                    }
                 }
             }
         }
