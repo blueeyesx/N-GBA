@@ -1661,12 +1661,14 @@ TInt NgbaDynarecRunCodeCacheSelfTests()
 
     const TInt createError = cache.Create(16);
     if (createError == KErrNotSupported ||
-        createError == KErrNoMemory ||
         createError == KErrPermissionDenied)
     {
-        // Code cache is optional; keep the Interpreter available.
+        // Code cache is optional; keep the Interpreter available when the
+        // platform does not permit executable local chunks.
         return KErrNotSupported;
     }
+    // Resource failures such as KErrNoMemory must remain visible so they
+    // are not mistaken for an unsupported optional feature.
     if (createError != KErrNone)
         return createError;
 
