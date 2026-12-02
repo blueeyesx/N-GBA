@@ -3327,7 +3327,6 @@ TUint32 NgbaCpuEvaluateArithmeticForTest(
 )
 {
     TNgbaCpuState reference;
-    NgbaCpuReset(reference);
     reference.cpsr = (aCarryIn ? KFlagC : 0u) | KModeSys;
 
     TUint32 result = 0;
