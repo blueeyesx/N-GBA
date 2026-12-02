@@ -387,6 +387,8 @@ jobs:
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
           grep -q 'CreateLocalCode' "$PROJECT/src/gba_dynarec.cc"
           grep -q 'User::IMB_Range' "$PROJECT/src/gba_dynarec.cc"
+          grep -q 'NgbaDynarecDecodeArm' "$PROJECT/src/gba_dynarec.cc"
+          grep -q 'NgbaDynarecRunDecoderSelfTests' "$PROJECT/src/gba_dynarec.cc"
           grep -q 'NgbaPpuRunFrame' "$PROJECT/src/gba_ppu.cc"
           grep -q 'NgbaPpuGetFrameBufferRgb555' "$PROJECT/src/gba_ppu.cc"
 
