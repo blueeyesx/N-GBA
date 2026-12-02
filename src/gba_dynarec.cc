@@ -341,6 +341,56 @@ TBool NgbaDynarecEvaluateOperand2(
     }
 }
 
+TBool NgbaDynarecEvaluateArithmetic(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aCarryIn,
+    TUint32& aResult,
+    TUint32& aNzcvOut
+)
+{
+    TUint32 left = aLeft;
+    TUint32 right = aRight;
+    TBool subtract = EFalse;
+    TUint32 carryIn = 0;
+
+    switch (aOpcode)
+    {
+    case 2: aResult = left - right; subtract = ETrue; break;
+    case 3: aResult = right - left; left = aRight; right = aLeft; subtract = ETrue; break;
+    case 4: aResult = left + right; break;
+    case 5: carryIn = aCarryIn ? 1u : 0u; aResult = left + right + carryIn; break;
+    case 6: carryIn = aCarryIn ? 0u : 1u; aResult = left - right - carryIn; subtract = ETrue; break;
+    case 7: carryIn = aCarryIn ? 0u : 1u; aResult = right - left - carryIn; left = aRight; right = aLeft; subtract = ETrue; break;
+    case 10: aResult = left - right; subtract = ETrue; break;
+    case 11: aResult = left + right; break;
+    default: return EFalse;
+    }
+
+    aNzcvOut = aResult & 0x80000000u ? 0x80000000u : 0u;
+    if (aResult == 0) aNzcvOut |= 0x40000000u;
+    if (subtract)
+    {
+        const TUint64 subtrahend = static_cast<TUint64>(right) + carryIn;
+        if (static_cast<TUint64>(left) >= subtrahend) aNzcvOut |= 0x20000000u;
+        const TInt64 signedResult = static_cast<TInt64>(static_cast<TInt32>(left)) -
+            static_cast<TInt64>(static_cast<TInt32>(right)) - static_cast<TInt64>(carryIn);
+        if (signedResult > 2147483647LL || signedResult < (-2147483647LL - 1LL))
+            aNzcvOut |= 0x10000000u;
+    }
+    else
+    {
+        const TUint64 wide = static_cast<TUint64>(left) + right + carryIn;
+        if (wide >> 32) aNzcvOut |= 0x20000000u;
+        const TInt64 signedResult = static_cast<TInt64>(static_cast<TInt32>(left)) +
+            static_cast<TInt64>(static_cast<TInt32>(right)) + static_cast<TInt64>(carryIn);
+        if (signedResult > 2147483647LL || signedResult < (-2147483647LL - 1LL))
+            aNzcvOut |= 0x10000000u;
+    }
+    return ETrue;
+}
+
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction)
 {
     /*
