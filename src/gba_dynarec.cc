@@ -119,6 +119,14 @@ TInt CNgbaDynarecCodeCache::Flush(TInt aOffset, TInt aLength)
     if (aOffset > iUsed || aLength > iUsed - aOffset)
         return KErrArgument;
 
+    /*
+     * Only expose a contiguous, flushed prefix of the code cache.
+     * Flushing a later range before the gap would otherwise make
+     * Address() incorrectly accept bytes that were never synchronized.
+     */
+    if (aOffset > iFlushedEnd)
+        return KErrNotReady;
+
     TUint8* start = iBase + aOffset;
     TUint8* end = start + aLength;
     User::IMB_Range(start, end);
@@ -133,7 +141,8 @@ TInt CNgbaDynarecCodeCache::Flush(TInt aOffset, TInt aLength)
 TAny* CNgbaDynarecCodeCache::Address(TInt aOffset) const
 {
     if (!iCreated || iBase == NULL ||
-        aOffset < 0 || aOffset >= iFlushedEnd)
+        aOffset < 0 || (aOffset & 3) != 0 ||
+        aOffset >= iFlushedEnd)
         return NULL;
 
     return static_cast<TAny*>(iBase + aOffset);
