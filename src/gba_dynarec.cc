@@ -355,6 +355,10 @@ TBool NgbaDynarecEvaluateLogical(
     {
     case 0: aResult = aLeft & aRight; break;
     case 1: aResult = aLeft ^ aRight; break;
+    // TST and TEQ calculate flags only; the evaluator returns the
+    // calculated value for differential testing, not a register write.
+    case 8: aResult = aLeft & aRight; break;
+    case 9: aResult = aLeft ^ aRight; break;
     case 12: aResult = aLeft | aRight; break;
     case 13: aResult = aRight; break;
     case 14: aResult = aLeft & ~aRight; break;
@@ -665,14 +669,15 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
-    // Differential tests for AND/EOR/ORR/MOV/BIC/MVN. Logical
-    // operations take C from Operand2 and preserve incoming V.
-    const TUint32 logicalOpcodes[] = { 0u, 1u, 12u, 13u, 14u, 15u };
+    // Differential tests for AND/EOR/TST/TEQ/ORR/MOV/BIC/MVN.
+    // TST and TEQ update flags only (no destination register write).
+    // All logical operations take C from Operand2 and preserve incoming V.
+    const TUint32 logicalOpcodes[] = { 0u, 1u, 8u, 9u, 12u, 13u, 14u, 15u };
     for (TInt carryIndex = 0; carryIndex < 2; ++carryIndex)
     {
         for (TInt overflowIndex = 0; overflowIndex < 2; ++overflowIndex)
         {
-            for (TInt opIndex = 0; opIndex < 6; ++opIndex)
+            for (TInt opIndex = 0; opIndex < 8; ++opIndex)
             {
                 for (TInt leftIndex = 0; leftIndex < 12; ++leftIndex)
                 {
