@@ -97,6 +97,17 @@ TInt NgbaDynarecDecodeArm(
 
 TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction);
 
+// Evaluate logical ARM data-processing operations and return NZCV bits.
+TBool NgbaDynarecEvaluateLogical(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aShifterCarry,
+    TBool aOverflowIn,
+    TUint32& aResult,
+    TUint32& aNzcvOut
+);
+
 // Evaluate arithmetic ARM data-processing operations and return NZCV bits.
 TBool NgbaDynarecEvaluateArithmetic(
     TUint32 aOpcode,
