@@ -51,6 +51,12 @@ TUint32 NgbaCpuEvaluateArithmeticForTest(
     TUint32& aNzcvOut
 );
 
+// Reference ARM condition-code evaluator used by Dynarec tests.
+TBool NgbaCpuConditionPassedForTest(
+    TUint32 aCpsr,
+    TUint32 aCondition
+);
+
 // Reference evaluator for ARM logical data-processing operations.
 TUint32 NgbaCpuEvaluateLogicalForTest(
     TUint32 aOpcode,
