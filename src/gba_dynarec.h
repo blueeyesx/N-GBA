@@ -139,6 +139,7 @@ TInt NgbaDynarecRunCodeCacheSelfTests();
 
 // Menguji pola decoding dasar tanpa mengubah CPU atau memory state.
 TInt NgbaDynarecRunDecoderSelfTests();
+TInt NgbaDynarecDecoderSelfTestLastStage();
 
 /*
  * API ini hanya menyiapkan metadata IR. Tidak menjalankan opcode,
