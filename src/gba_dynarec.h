@@ -4,12 +4,8 @@
 #include <e32std.h>
 
 /*
- * Tahap 1 Dynarec N-GBA:
- * menyediakan code cache executable khusus Symbian EKA2.
- *
- * Modul ini BELUM menerjemahkan atau menjalankan instruksi CPU.
- * Pemanggil harus mengisi instruksi ARM yang valid, lalu memanggil
- * Flush() sebelum alamat kode boleh digunakan.
+ * Tahap code-cache: alokasi kode executable khusus Symbian EKA2.
+ * Belum ada blok hasil terjemahan yang boleh dieksekusi pada tahap ini.
  */
 class CNgbaDynarecCodeCache
 {
@@ -20,12 +16,9 @@ public:
     TInt Create(TInt aCapacity);
     void Close();
     void Reset();
-
     TInt EmitArm(TUint32 aInstruction);
     TInt Flush(TInt aOffset, TInt aLength);
-
     TAny* Address(TInt aOffset) const;
-
     TInt Capacity() const;
     TInt Used() const;
 
@@ -41,5 +34,65 @@ private:
     TInt iFlushedEnd;
     TBool iCreated;
 };
+
+enum TNgbaArmIrOpcode
+{
+    ENgbaArmIrInvalid = 0,
+    ENgbaArmIrAnd,
+    ENgbaArmIrEor,
+    ENgbaArmIrSub,
+    ENgbaArmIrRsb,
+    ENgbaArmIrAdd,
+    ENgbaArmIrAdc,
+    ENgbaArmIrSbc,
+    ENgbaArmIrRsc,
+    ENgbaArmIrTst,
+    ENgbaArmIrTeq,
+    ENgbaArmIrCmp,
+    ENgbaArmIrCmn,
+    ENgbaArmIrOrr,
+    ENgbaArmIrMov,
+    ENgbaArmIrBic,
+    ENgbaArmIrMvn
+};
+
+enum TNgbaArmIrStatus
+{
+    ENgbaArmIrFallback = 0,
+    ENgbaArmIrSupported = 1,
+    ENgbaArmIrBlockEnd = 2
+};
+
+/*
+ * Representasi instruksi ARM yang sudah didekode.
+ * operand2 menyimpan encoding asli agar aturan barrel-shifter ARM
+ * dapat diimplementasikan dan diuji terpisah pada backend berikutnya.
+ */
+struct TNgbaArmDecodedInstruction
+{
+    TNgbaArmIrOpcode opcode;
+    TUint32 address;
+    TUint32 raw;
+    TUint32 operand2;
+    TUint8 condition;
+    TUint8 rn;
+    TUint8 rd;
+    TBool immediate;
+    TBool setFlags;
+    TBool writesResult;
+};
+
+TInt NgbaDynarecDecodeArm(
+    TUint32 aAddress,
+    TUint32 aInstruction,
+    TNgbaArmDecodedInstruction& aDecoded
+);
+
+TBool NgbaDynarecArmEndsBlock(TUint32 aInstruction);
+
+/*
+ * API ini hanya menyiapkan metadata IR. Tidak menjalankan opcode,
+ * tidak mengubah CPU state, dan belum memberi peningkatan FPS.
+ */
 
 #endif // NGBA_GBA_DYNAREC_H
