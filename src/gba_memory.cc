@@ -21,11 +21,12 @@ namespace
     const TInt KOamSize = 0x400;
     const TInt KSramSize = 0x10000;
 
-    // Cache ROM: direct-mapped, 64 slot x 4 KB = 256 KB.
-    // (Sebelumnya hanya 1 blok 4 KB, sehingga fetch kode dan baca data
-    //  ROM bergantian memicu pembacaan file di setiap akses.)
+    // Cache ROM: direct-mapped, 16 slot x 4 KB = 64 KB.
+    // Batas RW segment Symbian E32 untuk target ARMv6 mengharuskan
+    // jejak BSS tetap di bawah 1 MB; cache 64 KB tetap menghindari
+    // pembacaan file pada setiap akses ROM.
     const TInt KRomCacheSize = 4096;
-    const TInt KRomCacheSlots = 64;
+    const TInt KRomCacheSlots = 16;
 
     const TUint32 KEwramBase = 0x02000000u;
     const TUint32 KIwramBase = 0x03000000u;
