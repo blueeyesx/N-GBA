@@ -3357,6 +3357,36 @@ TUint32 NgbaCpuEvaluateArithmeticForTest(
     return result;
 }
 
+// Reference logical evaluator follows ExecuteArm's logical flag path:
+// N/Z from result, C from Operand2 shifter, V preserved from incoming CPSR.
+TUint32 NgbaCpuEvaluateLogicalForTest(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aShifterCarry,
+    TBool aOverflowIn,
+    TUint32& aNzcvOut
+)
+{
+    TNgbaCpuState reference;
+    reference.cpsr = (aOverflowIn ? KFlagV : 0u) | KModeSys;
+    TUint32 result = 0;
+    switch (aOpcode)
+    {
+    case 0: result = aLeft & aRight; break;
+    case 1: result = aLeft ^ aRight; break;
+    case 12: result = aLeft | aRight; break;
+    case 13: result = aRight; break;
+    case 14: result = aLeft & ~aRight; break;
+    case 15: result = ~aRight; break;
+    default: aNzcvOut = 0; return 0;
+    }
+    SetNzFlags(reference, result);
+    SetCarry(reference, aShifterCarry);
+    aNzcvOut = reference.cpsr & (KFlagN | KFlagZ | KFlagC | KFlagV);
+    return result;
+}
+
 // ---------------------------------------------------------
 // REGISTER ACCESS
 // ---------------------------------------------------------
