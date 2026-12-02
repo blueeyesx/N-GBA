@@ -778,7 +778,8 @@ TInt NgbaDynarecRunDecoderSelfTests()
         for (TInt condition = 0; condition < 15; ++condition)
         {
             TNgbaCpuState gatedCpu;
-            NgbaCpuReset(gatedCpu);
+            // Initialize this local test state directly; do not reset the
+            // interpreter's shared banked-register storage during self-tests.
             for (TInt reg = 0; reg < 16; ++reg)
                 gatedCpu.r[reg] = 0x10203040u + static_cast<TUint32>(reg * 0x01010101u);
             gatedCpu.cpsr = nzcv | 0x1Fu;
