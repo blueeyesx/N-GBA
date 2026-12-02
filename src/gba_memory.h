@@ -91,7 +91,15 @@ void NgbaMemoryRegisterRamReset(
 // --------------------------------------------------
 
 // Memeriksa apakah memory bus sudah diinisialisasi.
-TBool NgbaMemoryReady();
+// Dibaca pada setiap instruksi CPU, jadi dibuat inline.
+extern TBool gNgbaMemoryReady;
+extern TBool gNgbaHaltRequested;
+extern TUint8 gNgbaIo[0x400];
+
+inline TBool NgbaMemoryReady()
+{
+    return gNgbaMemoryReady;
+}
 
 // --------------------------------------------------
 // KEYPAD, HALT, TIMER
@@ -102,21 +110,38 @@ TBool NgbaMemoryReady();
 void NgbaMemorySetKeys(TUint16 aPressedMask);
 
 // Mengembalikan ETrue sekali jika game menulis HALTCNT.
-TBool NgbaMemoryTakeHaltRequest();
+inline TBool NgbaMemoryTakeHaltRequest()
+{
+    const TBool request = gNgbaHaltRequested;
+    gNgbaHaltRequested = EFalse;
+    return request;
+}
 
 // Tipe save: 0 = SRAM, 1 = Flash 64K, 2 = Flash 128K, 3 = EEPROM.
 // (Biasanya terdeteksi otomatis dari ROM.)
 void NgbaMemorySetSaveType(TInt aType);
 
 // IE & IF (tanpa IME) dan status IME, langsung dari register I/O.
-TUint16 NgbaMemoryPendingIrq();
-TBool NgbaMemoryImeEnabled();
+inline TUint16 NgbaMemoryPendingIrq()
+{
+    const TUint16 ie = static_cast<TUint16>(gNgbaIo[0x200] | (gNgbaIo[0x201] << 8));
+    const TUint16 irf = static_cast<TUint16>(gNgbaIo[0x202] | (gNgbaIo[0x203] << 8));
+    return static_cast<TUint16>(ie & irf);
+}
+
+inline TBool NgbaMemoryImeEnabled()
+{
+    return (gNgbaIo[0x208] & 1u) != 0;
+}
 
 // Tipe save yang sedang dipakai (0 SRAM, 1 Flash64, 2 Flash128, 3 EEPROM).
 TInt NgbaMemoryGetSaveType();
 
 // Menulis file .sav (di samping ROM) bila data save berubah.
 void NgbaMemoryFlushSave();
+
+// Permintaan isi FIFO suara dari APU (0 = A, 1 = B).
+void NgbaMemoryRunSoundDma(TInt aFifo);
 
 // Memajukan timer GBA sebanyak aCycles siklus CPU.
 void NgbaMemoryTickTimers(TInt aCycles);

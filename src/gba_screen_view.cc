@@ -5,9 +5,6 @@
 namespace
 {
     CFbsBitmap* gFrameBitmap = NULL;
-    TUint32* gColorLut = NULL;
-    const TInt KScaledWidth = 640;
-    const TInt KScaledHeight = 426;
 
     TBool gOwnsFbsSession = EFalse;
     TInt gInitError = KErrNotReady;
@@ -81,53 +78,137 @@ namespace
 
     TRect ComputeGameRect(const TSize& aSize)
     {
-        TInt w = MinI(aSize.iWidth, (aSize.iHeight * 3) / 2);
-        TInt h = (w * 160) / 240;
-        if (h > aSize.iHeight) {
-            h = aSize.iHeight;
-            w = (h * 240) / 160;
-        }
-        const TInt x = (aSize.iWidth - w) / 2;
-        const TInt y = (aSize.iHeight - h) / 2;
-        return TRect(TPoint(x, y), TSize(w, h));
+        TInt availH = aSize.iHeight;
+
+        // Sisakan ruang untuk tombol sentuh bila layar cukup tinggi.
+        if (aSize.iHeight >= 300)
+            availH = aSize.iHeight - KReservedControls;
+
+        TInt gameW = MinI(aSize.iWidth, (availH * 3) / 2);
+
+        // Pakai kelipatan bulat 240 px agar piksel tajam (mis. 480x320).
+        if (gameW >= 480)
+            gameW = (gameW / 240) * 240;
+
+        if (gameW < 240)
+            gameW = MinI(aSize.iWidth, 240);
+
+        const TInt gameH = (gameW * 160) / 240;
+        const TInt x = (aSize.iWidth - gameW) / 2;
+
+        return TRect(TPoint(x, 0), TSize(gameW, gameH));
     }
 
     TInt BuildControls(const TSize& aSize, TControl* aOut)
     {
         const TRect game = ComputeGameRect(aSize);
-        const TInt left = game.iTl.iX;
-        const TInt top = game.iTl.iY;
-        const TInt w = game.Width();
-        const TInt h = game.Height();
+        const TInt top = game.iBr.iY;
+        const TInt h = aSize.iHeight - top;
+        const TInt w = aSize.iWidth;
+
+        if (h < KMinControlsHeight)
+            return 0;
+
         TInt n = 0;
-        const TInt shoulderW = w / 7;
-        const TInt shoulderH = MaxI(h / 12, 24);
-        AddControl(aOut,n,left+8,top+6,left+8+shoulderW,top+6+shoulderH,KNgbaKeyL,ELblL);
-        AddControl(aOut,n,left+w-8-shoulderW,top+6,left+w-8,top+6+shoulderH,KNgbaKeyR,ELblR);
-        AddControl(aOut,n,left+w/2-shoulderW/2,top+6,left+w/2+shoulderW/2,top+6+shoulderH,KNgbaKeyMenu,ELblMenu);
-        const TInt d = MaxI(MinI(h/7,w/10),28);
-        const TInt padX = left+12;
-        const TInt padY = top+h-3*d-12;
-        for(TInt row=0;row<3;++row) for(TInt col=0;col<3;++col) {
-            if(row==1 && col==1) continue;
-            TUint16 mask=0; TInt label=ELblNone;
-            if(row==0){mask|=KNgbaKeyUp;label=ELblUp;}
-            if(row==2){mask|=KNgbaKeyDown;label=ELblDown;}
-            if(col==0){mask|=KNgbaKeyLeft;label=ELblLeft;}
-            if(col==2){mask|=KNgbaKeyRight;label=ELblRight;}
-            if(row!=1 && col!=1) label=ELblNone;
-            AddControl(aOut,n,padX+col*d,padY+row*d,padX+(col+1)*d,padY+(row+1)*d,mask,label);
+
+        const TBool compact = (h < 200);
+
+        // Baris bahu (L, R, MENU).
+        const TInt sh = MaxI(h / 7, 30);
+        const TInt shW = w / 4;
+
+        AddControl(aOut, n, 6, top + 2, 6 + shW, top + sh, KNgbaKeyL, ELblL);
+        AddControl(aOut, n, w - 6 - shW, top + 2, w - 6, top + sh, KNgbaKeyR, ELblR);
+        AddControl(aOut, n, w / 2 - shW / 2, top + 2, w / 2 + shW / 2, top + sh, KNgbaKeyMenu, ELblMenu);
+
+        // D-pad 3x3 (sel diagonal = dua arah sekaligus).
+        const TInt padTop = top + sh + 4;
+        const TInt padH = h - sh - 8;
+        TInt d = MinI(padH / 3, (w * 2 / 5) / 3);
+        d = MaxI(d, 20);
+
+        const TInt padX = 6;
+        const TInt padY = padTop + (padH - 3 * d) / 2;
+
+        for (TInt row = 0; row < 3; ++row)
+        {
+            for (TInt col = 0; col < 3; ++col)
+            {
+                if (row == 1 && col == 1)
+                    continue;
+
+                TUint16 mask = 0;
+                TInt label = ELblNone;
+
+                if (row == 0) { mask |= KNgbaKeyUp; label = ELblUp; }
+                if (row == 2) { mask |= KNgbaKeyDown; label = ELblDown; }
+                if (col == 0) { mask |= KNgbaKeyLeft; label = ELblLeft; }
+                if (col == 2) { mask |= KNgbaKeyRight; label = ELblRight; }
+
+                // Sel diagonal tidak diberi label.
+                if ((row != 1) && (col != 1))
+                    label = ELblNone;
+
+                AddControl(aOut, n, padX + col * d, padY + row * d, padX + (col + 1) * d, padY + (row + 1) * d, mask, label);
+            }
         }
-        const TInt btn=MaxI(MinI(d,w/9),32);
-        const TInt bx=left+w-12-btn;
-        const TInt by=top+h-2*btn-20;
-        AddControl(aOut,n,bx,by,bx+btn,by+btn,KNgbaKeyA,ELblA);
-        AddControl(aOut,n,bx-btn-10,by+btn/2,bx-10,by+btn+btn/2,KNgbaKeyB,ELblB);
-        const TInt ssW=MaxI(w/9,48), ssH=MaxI(h/18,22);
-        const TInt ssY=top+h-ssH-10;
-        AddControl(aOut,n,left+w/2-ssW-6,ssY,left+w/2-6,ssY+ssH,KNgbaKeySelect,ELblSelect);
-        AddControl(aOut,n,left+w/2+6,ssY,left+w/2+ssW+6,ssY+ssH,KNgbaKeyStart,ELblStart);
-        gStatusX=left+shoulderW+20; gStatusY1=top+shoulderH+24; gStatusY2=gStatusY1+18;
+
+        // Tombol A dan B (kanan), sel tengah = A+B.
+        const TInt btn = MinI(d, (w / 6));
+        const TInt btnSize = MaxI(btn, 40);
+        const TInt midY = padY + d + d / 2;
+
+        const TInt aX = w - 8 - btnSize;
+        const TInt aY = midY - btnSize - btnSize / 4;
+        const TInt bX = aX - btnSize - btnSize / 2;
+        const TInt bY = midY - btnSize / 4;
+
+        AddControl(aOut, n, aX, aY, aX + btnSize, aY + btnSize, KNgbaKeyA, ELblA);
+        AddControl(aOut, n, bX, bY, bX + btnSize, bY + btnSize, KNgbaKeyB, ELblB);
+
+        // A+B: persegi kecil di antara keduanya.
+        const TInt abSize = btnSize / 2;
+        const TInt abX = bX + btnSize - abSize / 2 + (aX - bX - btnSize) / 2;
+        const TInt abY = bY - abSize - 4;
+        AddControl(aOut, n, abX, abY, abX + abSize, abY + abSize, static_cast<TUint16>(KNgbaKeyA | KNgbaKeyB), ELblAB);
+
+        // Start dan Select di bawah.
+        const TInt ssW = MaxI(w / 6, 50);
+        const TInt ssH = MaxI(h / 8, 24);
+        TInt ssY;
+
+        if (compact)
+        {
+            // Layar lanskap: status di tengah, di antara D-pad dan A/B.
+            gStatusX = padX + 3 * d + 14;
+            gStatusY1 = top + sh + 28;
+            gStatusY2 = top + sh + 48;
+            ssY = aSize.iHeight - 6 - ssH;
+        }
+        else
+        {
+            gStatusX = 6;
+            gStatusY1 = aSize.iHeight - 6;
+            gStatusY2 = aSize.iHeight - 24;
+            ssY = aSize.iHeight - 6 - ssH - 36;
+        }
+        // Jangan menimpa D-pad: geser ke kanan jika perlu.
+        const TInt minX = padX + 3 * d + 8;
+        TInt selX = MaxI((w / 2) - ssW - 6, minX);
+        TInt startX = selX + ssW + 12;
+
+        if (startX + ssW > w - 6)
+        {
+            // Layar sempit: rapatkan ke tepi kanan.
+            startX = w - 6 - ssW;
+            selX = startX - ssW - 12;
+        }
+
+        AddControl(aOut, n, selX, ssY, selX + ssW, ssY + ssH,
+                   KNgbaKeySelect, ELblSelect);
+        AddControl(aOut, n, startX, ssY, startX + ssW, ssY + ssH,
+                   KNgbaKeyStart, ELblStart);
+
         return n;
     }
 
@@ -171,7 +252,7 @@ namespace
         if (aFont != NULL)
             aGc.UseFont(aFont);
 
-        aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+        aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
         aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 
         for (TInt i = 0; i < count; ++i)
@@ -182,7 +263,10 @@ namespace
                 (c.mask != KNgbaKeyMenu) &&
                 ((aPressed & c.mask) == c.mask);
 
-            aGc.SetPenColor(pressed ? TRgb(0x30, 0x90, 0xFF) : TRgb(0xC0, 0xD0, 0xE8));
+            aGc.SetBrushColor(
+                pressed ? TRgb(0x30, 0x90, 0xFF) : TRgb(0x28, 0x2C, 0x38)
+            );
+            aGc.SetPenColor(TRgb(0x60, 0x68, 0x80));
 
             aGc.DrawRect(
                 TRect(TPoint(c.x0, c.y0), TPoint(c.x1, c.y1))
@@ -213,27 +297,133 @@ namespace
             aGc.DiscardFont();
     }
 
-    // Mengubah framebuffer RGB555 menjadi bitmap XRGB8888 640x426 siap-BitBlt.
-    TBool ConvertFrame()
+    // Tabel konversi RGB555 -> XRGB8888 (32768 entri): satu lookup per piksel.
+    TUint32 gPalLut[32768];
+    TBool gLutReady = EFalse;
+
+    // Skala bitmap saat ini (bitmap berukuran 240*skala x 160*skala).
+    TInt gBitmapScale = 1;
+
+    void BuildLut()
+    {
+        for (TUint32 c = 0; c < 32768u; ++c)
+        {
+            const TUint32 r5 = c & 0x1Fu;
+            const TUint32 g5 = (c >> 5) & 0x1Fu;
+            const TUint32 b5 = (c >> 10) & 0x1Fu;
+
+            const TUint32 r8 = (r5 << 3) | (r5 >> 2);
+            const TUint32 g8 = (g5 << 3) | (g5 >> 2);
+            const TUint32 b8 = (b5 << 3) | (b5 >> 2);
+
+            gPalLut[c] = 0xFF000000u | (r8 << 16) | (g8 << 8) | b8;
+        }
+
+        gLutReady = ETrue;
+    }
+
+    // Membuat ulang bitmap bila skala berubah.
+    TBool EnsureBitmap(TInt aScale)
+    {
+        if (gFrameBitmap != NULL && gBitmapScale == aScale)
+            return ETrue;
+
+        delete gFrameBitmap;
+        gFrameBitmap = new CFbsBitmap();
+
+        if (gFrameBitmap == NULL)
+            return EFalse;
+
+        const TInt error = gFrameBitmap->Create(
+            TSize(KGbaScreenWidth * aScale, KGbaScreenHeight * aScale),
+            EColor16MU
+        );
+
+        if (error != KErrNone)
+        {
+            delete gFrameBitmap;
+            gFrameBitmap = NULL;
+            gInitError = error;
+            return EFalse;
+        }
+
+        gBitmapScale = aScale;
+        return ETrue;
+    }
+
+    // Menyalin framebuffer RGB555 ke bitmap XRGB8888 berskala bulat.
+    TBool ConvertFrame(TInt aScale)
     {
         const TUint16* source = NgbaPpuGetFrameBufferRgb555();
-        if (source == NULL || gFrameBitmap == NULL) return EFalse;
+
+        if (source == NULL || !EnsureBitmap(aScale))
+            return EFalse;
+
+        if (!gLutReady)
+            BuildLut();
+
         gFrameBitmap->LockHeap();
-        TUint8* base = reinterpret_cast<TUint8*>(gFrameBitmap->DataAddress());
-        if (base == NULL) { gFrameBitmap->UnlockHeap(); return EFalse; }
+
+        TUint8* base =
+            reinterpret_cast<TUint8*>(gFrameBitmap->DataAddress());
+
+        if (base == NULL)
+        {
+            gFrameBitmap->UnlockHeap();
+            return EFalse;
+        }
+
         const TInt stride = gFrameBitmap->DataStride();
-        for (TInt y=0;y<KScaledHeight;++y) {
-            const TInt sy=(y*KGbaScreenHeight)/KScaledHeight;
-            const TUint16* src=source+sy*KGbaScreenWidth;
-            TUint32* dst=reinterpret_cast<TUint32*>(base+y*stride);
-            for(TInt x=0;x<KScaledWidth;++x) {
-                const TInt sx=(x*KGbaScreenWidth)/KScaledWidth;
-                dst[x]=gColorLut[src[sx]&0x7FFFu];
+        const TInt rowBytes = KGbaScreenWidth * aScale * 4;
+
+        for (TInt y = 0; y < KGbaScreenHeight; ++y)
+        {
+            const TUint16* row = source + y * KGbaScreenWidth;
+            TUint32* dst = reinterpret_cast<TUint32*>(
+                base + (y * aScale) * stride
+            );
+
+            if (aScale == 1)
+            {
+                for (TInt x = 0; x < KGbaScreenWidth; ++x)
+                    dst[x] = gPalLut[row[x] & 0x7FFFu];
+            }
+            else if (aScale == 2)
+            {
+                for (TInt x = 0; x < KGbaScreenWidth; ++x)
+                {
+                    const TUint32 v = gPalLut[row[x] & 0x7FFFu];
+                    dst[x * 2] = v;
+                    dst[x * 2 + 1] = v;
+                }
+            }
+            else
+            {
+                for (TInt x = 0; x < KGbaScreenWidth; ++x)
+                {
+                    const TUint32 v = gPalLut[row[x] & 0x7FFFu];
+
+                    for (TInt k = 0; k < aScale; ++k)
+                        dst[x * aScale + k] = v;
+                }
+            }
+
+            for (TInt r = 1; r < aScale; ++r)
+            {
+                Mem::Copy(
+                    base + (y * aScale + r) * stride,
+                    dst,
+                    rowBytes
+                );
             }
         }
+
         gFrameBitmap->UnlockHeap();
         return ETrue;
     }
+
+    // Hanya gambar area game (redraw parsial): tombol/status dilewati.
+    TBool gGameOnly = EFalse;
 }
 
 // --------------------------------------------------
@@ -261,32 +451,16 @@ TInt NgbaScreenViewInitialize()
         gOwnsFbsSession = ETrue;
     }
 
-    // LUT dialokasikan dari heap agar tidak memperbesar segmen RW statis
-    // yang dibatasi oleh toolchain Symbian.
-    gColorLut = static_cast<TUint32*>(User::Alloc(32768 * sizeof(TUint32)));
-    if (gColorLut == NULL) {
-        gInitError = KErrNoMemory;
-        return KErrNoMemory;
-    }
-
-    for (TInt i=0;i<32768;++i) {
-        const TUint32 r=(i&31u), g=((i>>5)&31u), b=((i>>10)&31u);
-        const TUint32 r8=(r<<3)|(r>>2), g8=(g<<3)|(g>>2), b8=(b<<3)|(b>>2);
-        gColorLut[i]=0xFF000000u|(r8<<16)|(g8<<8)|b8;
-    }
-
     gFrameBitmap = new CFbsBitmap();
 
     if (gFrameBitmap == NULL)
     {
-        User::Free(gColorLut);
-        gColorLut = NULL;
         gInitError = KErrNoMemory;
         return KErrNoMemory;
     }
 
     const TInt error = gFrameBitmap->Create(
-        TSize(KScaledWidth, KScaledHeight),
+        TSize(KGbaScreenWidth, KGbaScreenHeight),
         EColor16MU
     );
 
@@ -294,8 +468,6 @@ TInt NgbaScreenViewInitialize()
     {
         delete gFrameBitmap;
         gFrameBitmap = NULL;
-        User::Free(gColorLut);
-        gColorLut = NULL;
         gInitError = error;
         return error;
     }
@@ -308,8 +480,6 @@ void NgbaScreenViewShutdown()
 {
     delete gFrameBitmap;
     gFrameBitmap = NULL;
-    User::Free(gColorLut);
-    gColorLut = NULL;
 
     if (gOwnsFbsSession)
     {
@@ -321,6 +491,11 @@ void NgbaScreenViewShutdown()
 TInt NgbaScreenViewError()
 {
     return gInitError;
+}
+
+void NgbaScreenViewSetGameOnly(TBool aGameOnly)
+{
+    gGameOnly = aGameOnly;
 }
 
 void NgbaScreenViewSetStatus(const TDesC& aText)
@@ -383,18 +558,34 @@ void NgbaScreenViewDraw(
 {
     const TSize size = aTargetRect.Size();
 
-    // Bersihkan hanya area yang diminta Window Server untuk redraw.
+    // Latar hitam di seluruh area (tidak ada lagi layar putih bawaan).
     aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
     aGc.SetBrushColor(KRgbBlack);
     aGc.SetPenStyle(CGraphicsContext::ENullPen);
-    aGc.Clear(aTargetRect);
+
+    if (!gGameOnly)
+        aGc.Clear(aTargetRect);
+
     aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 
     const TRect gameRect = ComputeGameRect(size);
 
-    if (gFrameBitmap != NULL && ConvertFrame())
+    // Skala bulat (480x320 pada E6) -> BitBlt tanpa peregangan.
+    TInt scale = 1;
+
+    if (gameRect.Width() % KGbaScreenWidth == 0 &&
+        gameRect.Height() == (gameRect.Width() / KGbaScreenWidth) * KGbaScreenHeight &&
+        gameRect.Width() / KGbaScreenWidth <= 4)
     {
-        aGc.BitBlt(gameRect.iTl, gFrameBitmap);
+        scale = gameRect.Width() / KGbaScreenWidth;
+    }
+
+    if (ConvertFrame(scale))
+    {
+        if (scale > 1 || gameRect.Width() == KGbaScreenWidth)
+            aGc.BitBlt(gameRect.iTl, gFrameBitmap);
+        else
+            aGc.DrawBitmap(gameRect, gFrameBitmap);
     }
     else
     {
@@ -415,7 +606,14 @@ void NgbaScreenViewDraw(
         }
     }
 
-    // Tombol sentuh transparan ditumpangkan di atas framebuffer.
+    if (gGameOnly)
+        return;
+
+    // Tombol sentuh + status.
+    gStatusX = 6;
+    gStatusY1 = size.iHeight - 6;
+    gStatusY2 = size.iHeight - 24;
+
     DrawControls(aGc, size, aFont, aPressedMask);
 
     if (aFont != NULL)

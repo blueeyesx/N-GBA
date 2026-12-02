@@ -1,6 +1,8 @@
 
 #include "window_server.h"
 #include "rom_loader.h"
+#include "gba_apu.h"
+#include "gba_audio_out.h"
 #include "arm7tdmi.h"
 #include "gba_memory.h"
 #include "gba_ppu.h"
@@ -15,7 +17,7 @@
 namespace {
 
 const TInt KMainMenuCount = 8;
-const TInt KSettingsMenuCount = 3;
+const TInt KSettingsMenuCount = 6;
 const TInt KLanguageMenuCount = 4;
 const TInt KFontMenuCount = 4;
 const TInt KLogMenuCount = 2;
@@ -31,12 +33,17 @@ const TInt KFrameMicroSeconds = 16743;
 TUint16 gGameKeyMask = 0;
 TUint16 gGameTouchMask = 0;
 TUint32 gFrameCount = 0;
+TBool gSoundEnabled = EFalse;   // pengaturan: suara hidup/mati
+TInt gVolumePercent = 80;       // 0..100, kelipatan 10
+TBool gStereoOutput = ETrue;    // ETrue = stereo, EFalse = mono
+TBool gSoundRunning = EFalse;
+char gVolumeLabel[40];
+TInt gFps = 0;            // frame per detik terukur (waktu nyata)
+TInt gFpsFrames = 0;
+TTime gFpsStart;
+TUint16 gLastDrawnMask = 0;
 TInt gSkipStreak = 0;     // jumlah frame beruntun yang tidak digambar
 TBool gSkipNext = EFalse; // frame berikutnya tidak digambar (terlalu lambat)
-TTime gFpsWindowStart;
-TInt gFpsWindowFrames = 0;
-TInt gCurrentFps = 0;
-TBool gFpsReady = EFalse;
 
 // Pemetaan scan code keyboard Nokia (E6 QWERTY / D-pad) ke tombol GBA.
 TUint16 GameKeyFromScanCode(TInt aScanCode)
@@ -62,28 +69,9 @@ TUint16 GameKeyFromScanCode(TInt aScanCode)
 // Status satu baris di bawah layar game (frame, PC, DISPCNT).
 void UpdateGameStatus(const TNgbaCpuState& aCpu)
 {
-    TTime now;
-    now.UniversalTime();
-    if (!gFpsReady) {
-        gFpsWindowStart = now;
-        gFpsWindowFrames = 0;
-        gFpsReady = ETrue;
-    }
-    ++gFpsWindowFrames;
-    const TInt64 fpsElapsed = now.MicroSecondsFrom(gFpsWindowStart).Int64();
-    if (fpsElapsed >= 1000000) {
-        gCurrentFps = static_cast<TInt>(
-            (static_cast<TInt64>(gFpsWindowFrames) * 1000000) / fpsElapsed
-        );
-        gFpsWindowFrames = 0;
-        gFpsWindowStart = now;
-    }
-
     TBuf<64> text;
 
-    text.Copy(_L("FPS:"));
-    text.AppendNum(gCurrentFps);
-    text.Append(_L(" F:"));
+    text.Copy(_L("F:"));
     text.AppendNum(static_cast<TInt>(gFrameCount));
     text.Append(_L(" PC:"));
     text.AppendNumFixedWidthUC(aCpu.r[15], EHex, 8);
@@ -93,6 +81,9 @@ void UpdateGameStatus(const TNgbaCpuState& aCpu)
     if (aCpu.halted) {
         text.Append(_L(" HALT"));
     }
+
+    text.Append(_L(" FPS:"));
+    text.AppendNum(gFps);
 
     NgbaScreenViewSetStatus(text);
 
@@ -166,6 +157,9 @@ const TInt KMenuTop = 72;
 _LIT(KLanguageFolder, "C:\\Data\\N-GBA\\");
 _LIT(KLanguageFile, "C:\\Data\\N-GBA\\language.dat");
 _LIT(KFontFile, "C:\\Data\\N-GBA\\font.dat");
+_LIT(KSoundFile, "C:\\Data\\N-GBA\\sound.dat");
+_LIT(KVolumeFile, "C:\\Data\\N-GBA\\volume.dat");
+_LIT(KOutputFile, "C:\\Data\\N-GBA\\output.dat");
 
 _LIT(KLogFolder, "E:\\GBA\\");
 _LIT(KLogFile, "E:\\GBA\\ngba.log");
@@ -263,6 +257,8 @@ void LogGameSnapshot(const TDesC& aTag, const TNgbaCpuState& aCpu)
     t.AppendNumFixedWidthUC(NgbaPpuGetDispCnt(), EHex, 4);
     t.Append(_L(" DS:"));
     t.AppendNumFixedWidthUC(NgbaMemoryRead16(0x04000004u), EHex, 4);
+    t.Append(_L(" FPS:"));
+    t.AppendNum(gFps);
     LogMessage(t);
 
     t.Copy(_L("SNAP2 IE:"));
@@ -294,6 +290,58 @@ void LogGameSnapshot(const TDesC& aTag, const TNgbaCpuState& aCpu)
         t.Append(_L(" "));
     }
     LogMessage(t);
+}
+
+// Menyalakan/mematikan thread audio sesuai keadaan game.
+void SyncSound(TBool aWantRunning)
+{
+    if (aWantRunning && !gSoundRunning) {
+        NgbaApuSetVolume(gVolumePercent);
+        NgbaApuSetStereo(gStereoOutput);
+
+        if (gSoundEnabled && NgbaAudioOutAvailable()) {
+            const TInt error = NgbaAudioOutStart(gStereoOutput);
+
+            if (error == KErrNone) {
+                NgbaApuSetMixEnabled(ETrue);
+                LogMessage(_L("AUDIO STARTED"));
+            }
+            else {
+                NgbaApuSetMixEnabled(EFalse);
+
+                TBuf<48> text;
+                text.Copy(_L("AUDIO START FAILED: "));
+                text.AppendNum(error);
+                LogMessage(text);
+            }
+        }
+        else {
+            NgbaApuSetMixEnabled(EFalse);
+        }
+
+        gSoundRunning = ETrue;
+    }
+    else if (!aWantRunning && gSoundRunning) {
+        NgbaAudioOutStop();
+        NgbaApuSetMixEnabled(EFalse);
+        gSoundRunning = EFalse;
+
+        if (NgbaAudioOutLastError() != KErrNone) {
+            TBuf<48> text;
+            text.Copy(_L("AUDIO ERROR: "));
+            text.AppendNum(NgbaAudioOutLastError());
+            LogMessage(text);
+        }
+    }
+    else if (gSoundRunning && NgbaApuMixEnabled() && !NgbaAudioOutRunning()) {
+        // Thread audio berhenti sendiri: hentikan mixing agar CPU tidak terbuang.
+        NgbaApuSetMixEnabled(EFalse);
+
+        TBuf<48> text;
+        text.Copy(_L("AUDIO STOPPED, ERROR: "));
+        text.AppendNum(NgbaAudioOutLastError());
+        LogMessage(text);
+    }
 }
 
 void LogCpuDiagnostic(const char* diagnostic)
@@ -870,6 +918,81 @@ TInt MenuCount(TInt page, TInt romCount)
 // TEKS MENU
 // --------------------------------------------------
 
+// --------------------------------------------------
+// LABEL DINAMIS MENU SUARA
+// --------------------------------------------------
+
+void LabelAppend(char* aDst, TInt aMax, const char* aText)
+{
+    TInt n = 0;
+
+    while (aDst[n] != 0 && n < aMax - 1) {
+        ++n;
+    }
+
+    for (TInt i = 0; aText[i] != 0 && n < aMax - 1; ++i) {
+        aDst[n++] = aText[i];
+    }
+
+    aDst[n] = 0;
+}
+
+void LabelAppendNumber(char* aDst, TInt aMax, TInt aValue)
+{
+    char digits[12];
+    TInt count = 0;
+
+    if (aValue == 0) {
+        digits[count++] = '0';
+    }
+
+    while (aValue > 0 && count < 11) {
+        digits[count++] = static_cast<char>('0' + (aValue % 10));
+        aValue /= 10;
+    }
+
+    char text[12];
+    TInt length = 0;
+
+    while (count > 0) {
+        text[length++] = digits[--count];
+    }
+
+    text[length] = 0;
+    LabelAppend(aDst, aMax, text);
+}
+
+const char* SettingsDynamicLabel(TInt aIndex, TBool aIndonesian)
+{
+    if (aIndex == 2) {
+        if (!NgbaAudioOutAvailable()) {
+            return aIndonesian
+                ? "SUARA: TIDAK TERSEDIA"
+                : "SOUND: UNAVAILABLE";
+        }
+
+        if (aIndonesian) {
+            return gSoundEnabled ? "SUARA: HIDUP" : "SUARA: MATI";
+        }
+
+        return gSoundEnabled ? "SOUND: ON" : "SOUND: OFF";
+    }
+
+    if (aIndex == 3) {
+        gVolumeLabel[0] = 0;
+        LabelAppend(gVolumeLabel, 40, "VOLUME: ");
+        LabelAppendNumber(gVolumeLabel, 40, gVolumePercent);
+        LabelAppend(gVolumeLabel, 40, "%");
+        return gVolumeLabel;
+    }
+
+    if (aIndonesian) {
+        return gStereoOutput ? "KELUARAN: STEREO" : "KELUARAN: MONO";
+    }
+
+    return gStereoOutput ? "OUTPUT: STEREO" : "OUTPUT: MONO";
+}
+
 const char* MenuText(
     TInt page,
     TInt index,
@@ -905,10 +1028,17 @@ const char* MenuText(
     }
 
     if (page == ESettingsPage) {
+        if (index >= 2 && index <= 4) {
+            return SettingsDynamicLabel(index, indonesian);
+        }
+
         if (indonesian) {
             static const char* menu[] = {
                 "BAHASA",
                 "UKURAN FONT",
+                "",
+                "",
+                "",
                 "KEMBALI"
             };
             return menu[index];
@@ -917,6 +1047,9 @@ const char* MenuText(
         static const char* menu[] = {
             "LANGUAGE",
             "FONT SIZE",
+            "",
+            "",
+            "",
             "BACK"
         };
         return menu[index];
@@ -1458,6 +1591,44 @@ void ActivateSelected(
                 ? "PILIH UKURAN FONT"
                 : "SELECT FONT SIZE";
         }
+        else if (selected == 2) {
+            // Suara hidup/mati (hanya bila build memiliki backend audio).
+            if (NgbaAudioOutAvailable()) {
+                gSoundEnabled = !gSoundEnabled;
+                SaveByteSetting(KSoundFile, gSoundEnabled ? 1 : 0);
+
+                message = gSoundEnabled
+                    ? (indonesian ? "SUARA HIDUP" : "SOUND ON")
+                    : (indonesian ? "SUARA MATI" : "SOUND OFF");
+            }
+            else {
+                message = indonesian
+                    ? "BUILD INI TANPA BACKEND AUDIO"
+                    : "THIS BUILD HAS NO AUDIO BACKEND";
+            }
+        }
+        else if (selected == 3) {
+            // Volume: naik 10% tiap tekan, kembali ke 0% setelah 100%.
+            gVolumePercent += 10;
+
+            if (gVolumePercent > 100) {
+                gVolumePercent = 0;
+            }
+
+            NgbaApuSetVolume(gVolumePercent);
+            SaveByteSetting(KVolumeFile, gVolumePercent / 10);
+
+            message = indonesian ? "VOLUME DIUBAH" : "VOLUME CHANGED";
+        }
+        else if (selected == 4) {
+            gStereoOutput = !gStereoOutput;
+            NgbaApuSetStereo(gStereoOutput);
+            SaveByteSetting(KOutputFile, gStereoOutput ? 0 : 1);
+
+            message = gStereoOutput
+                ? (indonesian ? "KELUARAN STEREO" : "STEREO OUTPUT")
+                : (indonesian ? "KELUARAN MONO" : "MONO OUTPUT");
+        }
         else {
             page = EMainPage;
             selected = 4;
@@ -1716,6 +1887,19 @@ TInt RunWindowServer()
                 TInt languageMode = LoadLanguageMode();
                 TInt fontMode = LoadFontMode();
 
+                gSoundEnabled = LoadByteSetting(KSoundFile, 0, 0, 1) != 0;
+                gVolumePercent = LoadByteSetting(KVolumeFile, 8, 0, 10) * 10;
+                gStereoOutput = LoadByteSetting(KOutputFile, 0, 0, 1) == 0;
+
+                NgbaApuSetVolume(gVolumePercent);
+                NgbaApuSetStereo(gStereoOutput);
+
+                LogMessage(
+                    NgbaAudioOutAvailable()
+                    ? _L("AUDIO BACKEND: PRESENT")
+                    : _L("AUDIO BACKEND: NOT IN THIS BUILD")
+                );
+
                 TBool indonesian =
                     IsIndonesian(languageMode);
 
@@ -1809,6 +1993,8 @@ TInt RunWindowServer()
                                 session.Flush();
 
                                 while (running) {
+                                    SyncSound(page == EGamePage && cpuActive);
+
                                     User::WaitForAnyRequest();
 
                                     // --------------------------------
@@ -2228,6 +2414,21 @@ TInt RunWindowServer()
                                                 }
 
                                                 ++gFrameCount;
+
+                                                if (gFrameCount == 1) {
+                                                    gFpsStart = frameEnd;
+                                                    gFpsFrames = 0;
+                                                    gFps = 0;
+                                                }
+
+                                                ++gFpsFrames;
+
+                                                if (I64INT(frameEnd.MicroSecondsFrom(gFpsStart).Int64()) >= 1000000) {
+                                                    gFps = gFpsFrames;
+                                                    gFpsFrames = 0;
+                                                    gFpsStart = frameEnd;
+                                                }
+
                                                 UpdateGameStatus(cpu);
 
                                                 if (gFrameCount == 30 || gFrameCount == 120 ||
@@ -2300,10 +2501,20 @@ TInt RunWindowServer()
                                                       // Perbarui tampilan framebuffer
                                                       // (kecuali frame yang dilewati).
                                                       if (drawThisFrame) {
-                                                          // Frame baru hanya meminta redraw area game.
-                                                          window.Invalidate(
-                                                              NgbaScreenViewGameRect(size)
-                                                          );
+                                                          const TUint16 mask =
+                                                              static_cast<TUint16>(
+                                                                  gGameKeyMask | gGameTouchMask
+                                                              );
+
+                                                          // Penuh tiap ~15 frame (status) atau saat tombol
+                                                          // berubah; selain itu hanya area game.
+                                                          if ((gFrameCount % 15) == 0 || mask != gLastDrawnMask) {
+                                                              window.Invalidate();
+                                                              gLastDrawnMask = mask;
+                                                          }
+                                                          else {
+                                                              window.Invalidate(NgbaScreenViewGameRect(size));
+                                                          }
                                                       }
                                                    }
                                                 }
@@ -2326,6 +2537,20 @@ TInt RunWindowServer()
                                         if (redraw.Handle() == 2) {
                                             window.BeginRedraw(redraw.Rect());
                                             gc.Activate(window);
+
+                                            // Redraw yang hanya mengenai area game: lewati tombol/status.
+                                            {
+                                                const TRect gameRect = NgbaScreenViewGameRect(size);
+                                                const TRect rr = redraw.Rect();
+
+                                                NgbaScreenViewSetGameOnly(
+                                                    page == EGamePage &&
+                                                    rr.iTl.iX >= gameRect.iTl.iX &&
+                                                    rr.iTl.iY >= gameRect.iTl.iY &&
+                                                    rr.iBr.iX <= gameRect.iBr.iX &&
+                                                    rr.iBr.iY <= gameRect.iBr.iY
+                                                );
+                                            }
 
                                             DrawMenu(
                                                 gc,
@@ -2399,6 +2624,7 @@ TInt RunWindowServer()
         }
     }
 
+    NgbaAudioOutStop();
     NgbaScreenViewShutdown();
     NgbaReleaseRom();
 

@@ -35,5 +35,5 @@ private:
   std::string rom_path_, bios_path_;
   bool rom_loaded_{false};
 };
-std::unique_ptr<EmulatorBackend> make_default_backend();
+std::unique_ptr<EmulatorBackend> make_mgba_backend();
 }

@@ -1,14 +1,4 @@
-# N-GBA implementation notes
-
-N-GBA is an independent native C++ Game Boy Advance emulator for Symbian. The active implementation is maintained in `src/` and is built for Nokia E6 / Symbian Anna ARMv6.
-
-## Main components
-
-- `src/arm7tdmi.cc` and `src/arm7tdmi.h`: ARM7TDMI CPU implementation.
-- `src/gba_memory.cc` and `src/gba_memory.h`: GBA memory and ROM access.
-- `src/gba_ppu.cc` and `src/gba_ppu.h`: graphics/PPU and framebuffer generation.
-- `src/rom_loader.cc` and `src/rom_loader.h`: ROM loading.
-- `src/gba_screen_view.cc` and `src/gba_screen_view.h`: framebuffer conversion and native display.
-- `src/window_server.cc` and `src/window_server.h`: Symbian Window Server interface.
-
-N-GBA does not use mGBA as a backend or dependency. Keep changes to the working CPU, memory, PPU, ROM-loading and display paths isolated and test them on the Nokia E6 build before merging.
+# Integration boundaries
+`ui/game_library.hpp` provides a portable model, filtering and favorites. Native renderer must present Grid2x2/2x3/3x3/3x4/List, cover, title, code, last-played and favorite. File scanner, image decoder and Window Server widgets remain platform work.
+`core/adapter/core_api.hpp` defines the boundary. The mock does not execute ROMs. mGBA is selected but not a drop-in Symbian binary. First milestone: core-only build without desktop frontend dependencies, then adapter, framebuffer, BIOS/ROM/save APIs, test ROM suite.
+Targets: host model/tests; modern Symbian EKA2 ARMv5T/ARMv6 via symbian-platform after SDK workspace/package configured; legacy S60v3 FP1/FP2 needs separate GCCE/ARMV5 + Nokia SDK + SIS tools.
