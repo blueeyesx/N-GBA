@@ -125,12 +125,6 @@ TBool NgbaDynarecEvaluateArithmetic(
     TUint32& aNzcvOut
 );
 
-TBool NgbaDynarecEvaluateCondition(
-    TUint32 aCondition,
-    TUint32 aNzcv,
-    TBool& aPassed
-);
-
 TBool NgbaDynarecEvaluateOperand2(
     TUint32 aInstruction,
     const TUint32* aRegisters,
