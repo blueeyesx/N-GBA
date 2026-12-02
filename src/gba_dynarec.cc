@@ -655,6 +655,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
                         referenceCarry
                     );
 
+                gNgbaDynarecDecoderSelfTestStage =
+                    110000 + carryIndex * 10000 +
+                    valueIndex * 1000 + shiftType * 100 + amount;
                 if (!NgbaDynarecEvaluateOperand2(
                         instruction, referenceCpu.r, carryIn,
                         operandResult, dynarecCarry) ||
@@ -723,6 +726,9 @@ TInt NgbaDynarecRunDecoderSelfTests()
 
                     // The conservative Dynarec evaluator intentionally
                     // declines register-specified shifts at this stage.
+                    gNgbaDynarecDecoderSelfTestStage =
+                        200000 + carryIndex * 10000 +
+                        valueIndex * 1000 + shiftType * 100 + amountIndex;
                     if (NgbaDynarecEvaluateOperand2(
                             instruction, referenceCpu.r, carryIn,
                             operandResult, operandCarry))
