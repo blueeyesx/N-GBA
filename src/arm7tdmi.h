@@ -41,6 +41,16 @@ TUint32 NgbaCpuEvaluateOperand2ForTest(
     TBool& aCarryOut
 );
 
+// Reference arithmetic evaluator for Dynarec differential tests.
+// aOpcode uses ARM data-processing opcode numbers (2..7, 10..11).
+TUint32 NgbaCpuEvaluateArithmeticForTest(
+    TUint32 aOpcode,
+    TUint32 aLeft,
+    TUint32 aRight,
+    TBool aCarryIn,
+    TUint32& aNzcvOut
+);
+
 TUint32 NgbaCpuGetRegister(
     const TNgbaCpuState& aCpu,
     TInt aRegister
