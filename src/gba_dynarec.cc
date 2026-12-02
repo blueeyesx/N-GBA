@@ -765,6 +765,72 @@ TInt NgbaDynarecRunDecoderSelfTests()
         }
     }
 
+    // Exercise condition gating through the real interpreter ExecuteArm path.
+    // MOV r2, #0x5A is memory-free and must leave every CPU field unchanged
+    // when its condition fails; when it passes, only r2 changes.
+    for (TInt flags = 0; flags < 16; ++flags)
+    {
+        const TUint32 nzcv =
+            ((flags & 8) ? 0x80000000u : 0u) |
+            ((flags & 4) ? 0x40000000u : 0u) |
+            ((flags & 2) ? 0x20000000u : 0u) |
+            ((flags & 1) ? 0x10000000u : 0u);
+        for (TInt condition = 0; condition < 15; ++condition)
+        {
+            TNgbaCpuState gatedCpu;
+            NgbaCpuReset(gatedCpu);
+            for (TInt reg = 0; reg < 16; ++reg)
+                gatedCpu.r[reg] = 0x10203040u + static_cast<TUint32>(reg * 0x01010101u);
+            gatedCpu.cpsr = nzcv | 0x1Fu;
+            gatedCpu.thumb = EFalse;
+            gatedCpu.halted = EFalse;
+            gatedCpu.cycles = 0x1234u;
+            gatedCpu.lastAddress = 0x08001234u;
+            gatedCpu.lastOpcode = 0xA5A5A5A5u;
+            gatedCpu.lastInstructionSize = 4u;
+
+            TUint32 beforeRegisters[16];
+            for (TInt reg = 0; reg < 16; ++reg)
+                beforeRegisters[reg] = gatedCpu.r[reg];
+            const TUint32 beforeCpsr = gatedCpu.cpsr;
+            const TBool beforeThumb = gatedCpu.thumb;
+            const TBool beforeHalted = gatedCpu.halted;
+            const TUint32 beforeCycles = gatedCpu.cycles;
+            const TUint32 beforeLastAddress = gatedCpu.lastAddress;
+            const TUint32 beforeLastOpcode = gatedCpu.lastOpcode;
+            const TUint8 beforeLastSize = gatedCpu.lastInstructionSize;
+            const TBool shouldExecute = NgbaCpuConditionPassedForTest(
+                beforeCpsr, static_cast<TUint32>(condition)
+            );
+            const TUint32 instruction =
+                (static_cast<TUint32>(condition) << 28) | 0x03A0205Au;
+
+            if (NgbaCpuExecuteArmForTest(
+                    gatedCpu, instruction, 0x08000000u) != ENgbaCpuOk)
+                return KErrCorrupt;
+
+            if (shouldExecute)
+            {
+                if (gatedCpu.r[2] != 0x5Au)
+                    return KErrCorrupt;
+            }
+            else
+            {
+                for (TInt reg = 0; reg < 16; ++reg)
+                    if (gatedCpu.r[reg] != beforeRegisters[reg])
+                        return KErrCorrupt;
+                if (gatedCpu.cpsr != beforeCpsr ||
+                    gatedCpu.thumb != beforeThumb ||
+                    gatedCpu.halted != beforeHalted ||
+                    gatedCpu.cycles != beforeCycles ||
+                    gatedCpu.lastAddress != beforeLastAddress ||
+                    gatedCpu.lastOpcode != beforeLastOpcode ||
+                    gatedCpu.lastInstructionSize != beforeLastSize)
+                    return KErrCorrupt;
+            }
+        }
+    }
+
     // ARM condition 0xF is an unconditional-extension encoding, not
     // an ordinary condition code; keep it outside this evaluator.
     TBool invalidConditionPassed = ETrue;
