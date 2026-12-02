@@ -6,6 +6,8 @@
 
 // Menguji CPU dan Memory Bus.
 // Setelah pengujian, Memory Bus dibuka kembali dari file ROM game.
+TInt NgbaCpuSelfTestLastStage();
+
 TInt NgbaCpuRunSelfTests(
     const TDesC& aRestorePath,
     TInt aRestoreRomSize
