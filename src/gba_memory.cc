@@ -13,6 +13,48 @@ TUint8 gNgbaIo[0x400];
 
 namespace
 {
+    void MemoryDiag(const TDesC& aMessage)
+    {
+        RFs fs;
+        if (fs.Connect() != KErrNone)
+            return;
+
+        RFile file;
+        TInt error = file.Open(
+            fs,
+            _L("E:\\GBA\\ngba.log"),
+            EFileWrite | EFileShareAny
+        );
+
+        if (error == KErrNotFound || error == KErrPathNotFound)
+        {
+            error = file.Create(
+                fs,
+                _L("E:\\GBA\\ngba.log"),
+                EFileWrite | EFileShareAny
+            );
+        }
+
+        if (error == KErrNone)
+        {
+            TInt position = 0;
+            if (file.Seek(ESeekEnd, position) == KErrNone)
+            {
+                TBuf8<160> line;
+                line.Append(_L8("N-GBA | "));
+                for (TInt i = 0; i < aMessage.Length() && line.Length() < 150; ++i)
+                {
+                    const TUint16 c = aMessage[i];
+                    line.Append(c <= 255 ? static_cast<TUint8>(c) : static_cast<TUint8>('?'));
+                }
+                line.Append(_L8("\\r\\n"));
+                file.Write(line);
+            }
+            file.Close();
+        }
+        fs.Close();
+    }
+
     const TInt KEwramSize = 0x40000;
     const TInt KIwramSize = 0x8000;
     const TInt KIoSize = 0x400;
@@ -1143,59 +1185,74 @@ TInt NgbaMemoryInitFile(
     TInt aRomSize
 )
 {
-    if (aRomSize <= 0 ||
-        aRomSize > 32 * 1024 * 1024)
+    MemoryDiag(_L("MEM INIT: ENTER"));
+
+    if (aRomSize <= 0 || aRomSize > 32 * 1024 * 1024)
+    {
+        MemoryDiag(_L("MEM INIT: INVALID ROM SIZE"));
         return KErrArgument;
+    }
 
+    MemoryDiag(_L("MEM INIT: SHUTDOWN START"));
     NgbaMemoryShutdown();
+    MemoryDiag(_L("MEM INIT: SHUTDOWN OK"));
 
+    MemoryDiag(_L("MEM INIT: CLEAR START"));
     ClearMemory();
+    MemoryDiag(_L("MEM INIT: CLEAR OK"));
 
+    MemoryDiag(_L("MEM INIT: FS CONNECT START"));
     TInt error = gRomFs.Connect();
-
     if (error != KErrNone)
+    {
+        MemoryDiag(_L("MEM INIT: FS CONNECT FAILED"));
         return error;
+    }
+    MemoryDiag(_L("MEM INIT: FS CONNECT OK"));
 
+    MemoryDiag(_L("MEM INIT: FILE OPEN START"));
     error = gRomFile.Open(
         gRomFs,
         aPath,
         EFileRead | EFileShareReadersOnly
     );
-
     if (error != KErrNone)
     {
+        MemoryDiag(_L("MEM INIT: FILE OPEN FAILED"));
         gRomFs.Close();
         return error;
     }
-
     gRomFileOpen = ETrue;
+    MemoryDiag(_L("MEM INIT: FILE OPEN OK"));
 
     TInt actualSize = 0;
-
+    MemoryDiag(_L("MEM INIT: FILE SIZE START"));
     error = gRomFile.Size(actualSize);
-
-    if (error != KErrNone ||
-        actualSize != aRomSize)
+    if (error != KErrNone || actualSize != aRomSize)
     {
+        MemoryDiag(_L("MEM INIT: FILE SIZE FAILED"));
         NgbaMemoryShutdown();
-
         if (error != KErrNone)
             return error;
-
         return KErrCorrupt;
     }
+    MemoryDiag(_L("MEM INIT: FILE SIZE OK"));
 
     gRom = NULL;
     gRomSize = aRomSize;
-
     FlushRomCache();
 
-    // Tipe save (SRAM/Flash/EEPROM) dideteksi dari ROM, lalu muat file .sav.
+    MemoryDiag(_L("MEM INIT: SAVE SCAN START"));
     DetectSaveType();
+    MemoryDiag(_L("MEM INIT: SAVE SCAN OK"));
+
     BuildSavePath(aPath);
+    MemoryDiag(_L("MEM INIT: SAVE PATH OK"));
     LoadSaveFile();
+    MemoryDiag(_L("MEM INIT: SAVE LOAD OK"));
 
     gNgbaMemoryReady = ETrue;
+    MemoryDiag(_L("MEM INIT: READY"));
 
     return KErrNone;
 }
