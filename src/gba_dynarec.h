@@ -82,6 +82,13 @@ struct TNgbaArmDecodedInstruction
     TBool writesResult;
 };
 
+TInt NgbaDynarecBuildArmIrBlock(
+    TUint32 aStartAddress,
+    TInt aMaximumInstructions,
+    TNgbaArmDecodedInstruction* aOutput,
+    TInt aOutputCapacity
+);
+
 TInt NgbaDynarecDecodeArm(
     TUint32 aAddress,
     TUint32 aInstruction,
