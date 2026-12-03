@@ -8,6 +8,8 @@
 
 #include <e32std.h>
 
+#include <mda/common/audio.h>
+
 #ifdef NGBA_AUDIO_OUT
 
 #include <e32base.h>
