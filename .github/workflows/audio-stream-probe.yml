@@ -1,0 +1,76 @@
+name: N-GBA - Isolated MDA Audio Probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tests/audio_stream_probe/**"
+      - ".github/workflows/audio-stream-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build isolated MDA audio test - ARMv6
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Symbian tool
+        shell: bash
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          python -m pip install symbian-platform==0.3.0
+          symbian doctor
+      - name: Download SDK
+        shell: bash
+        run: |
+          set -e
+          curl -fL --retry 3 \
+            "https://github.com/hpnkv/symbian-platform/releases/download/v0.3.0/symbian-sdk-0.3.0-linux-x86_64.tar.gz" \
+            -o "$RUNNER_TEMP/symbian-sdk.tar.gz"
+          test -s "$RUNNER_TEMP/symbian-sdk.tar.gz"
+          symbian sdk install "$HOME/dev/symbian-sdk" --archive "$RUNNER_TEMP/symbian-sdk.tar.gz"
+          symbian toolchain probe
+      - name: Initialize isolated project
+        shell: bash
+        run: |
+          set -e
+          PROJECT="$RUNNER_TEMP/audio_stream_probe"
+          symbian init "$PROJECT" --name audio_stream_probe --architecture armv6 --non-interactive
+          cp tests/audio_stream_probe/CMakeLists.txt "$PROJECT/CMakeLists.txt"
+          cp tests/audio_stream_probe/symbian.toml "$PROJECT/symbian.toml"
+          cp tests/audio_stream_probe/app.cc "$PROJECT/app.cc"
+          cp tests/audio_stream_probe/ui.cc "$PROJECT/ui.cc"
+          cp tests/audio_stream_probe/ui.h "$PROJECT/ui.h"
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+      - name: Build audio probe (no silent fallback)
+        shell: bash
+        run: |
+          set -e
+          symbian app build --project "$PROJECT"
+          EXE="$PROJECT/.symbian/build/audio_stream_probe.exe"
+          test -s "$EXE"
+          ls -lh "$EXE"
+          symbian inspect --format e32 "$EXE" | tee "$RUNNER_TEMP/audio-probe-e32-inspection.txt"
+          if ! strings "$EXE" | grep -qi "mediaclientaudiostream"; then
+            echo "ERROR: MDA audio stream import name not found in executable strings."
+            exit 1
+          fi
+          echo "MDA audio stream import marker found."
+      - name: Upload probe executable and package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: N-GBA-MDA-Audio-Probe-ARMv6
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/audio_stream_probe/.symbian/build/
+            ${{ runner.temp }}/audio_stream_probe/.symbian/package/
+            ${{ runner.temp }}/audio-probe-e32-inspection.txt
