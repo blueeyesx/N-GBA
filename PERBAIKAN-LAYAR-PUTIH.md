@@ -26,7 +26,7 @@
   dengan SDK Symbian (tidak ada akses jaringan di sini). Inti emulasi diuji
   di PC dengan program ARM uji (tests/host_core/run.sh): reproduksi layar
   putih dengan pengaturan lama, hilang dengan perbaikan.
-- Belum ada: audio, penyimpanan SRAM/Flash ke file, multi-touch.
+- Belum ada: multi-touch. (Audio ditambahkan di Pembaruan 6.)
 - Instruksi yang belum didukung CPU akan menampilkan "UNSUPPORTED OP:..".
 - Jika build gagal (mis. RFbsSession tidak ter-link), kirim log lengkapnya.
 
@@ -90,47 +90,27 @@ Cara membantu: jalankan Pokemon sekitar 1-2 menit, tekan MENU (keluar game),
 lalu kirim file log. Baris SNAP menunjukkan apakah game macet di loop, menunggu
 IRQ, atau hanya lambat.
 
-## Pembaruan 6: diuji dengan ROM Pokemon Emerald asli
-Emulator (inti CPU/PPU/DMA/timer/Flash) dijalankan di PC dengan ROM Pokemon
-Emerald 16 MB, lewat jalur RAM maupun jalur file (cache ROM) yang dipakai di
-ponsel. Hasilnya identik dan benar: Flash 128K terdeteksi otomatis, layar putih
-~170 frame (memang begitu pada Pokemon), lalu logo Game Freak, intro, layar
-judul, dan pidato Prof. Birch tampil dengan teks dan sprite benar.
-Artinya "putih terus" di ponsel hampir pasti karena KECEPATAN: Pokemon butuh
-sekitar 190 frame sebelum gambar pertama, dan ponsel yang lambat membuat masa
-putih itu terasa sangat lama.
+## Pembaruan 6: Suara, volume, mono/stereo
+Emulasi audio GBA baru di `src/gba_apu.cc` (+ `src/audio_out.cc` untuk keluaran).
 
-Optimasi kecepatan (PC: 269 fps -> 417 fps pada 240 frame pertama Pokemon):
-- cek Ready/Halt/IRQ per instruksi kini inline (tanpa pemanggilan fungsi)
-- jalur baca ROM/RAM 16/32-bit lebih langsung
-- konversi warna dengan tabel LUT, bitmap 2x siap pakai + BitBlt (tanpa stretch)
-- redraw parsial: tiap frame hanya area game digambar ulang; tombol/status
-  tiap ~15 frame atau saat tombol berubah
-- fungsi memset/memcmp/memmove diganti Mem:: Symbian (menghindari error build)
+- 4 kanal PSG: persegi 1 (dengan sweep) dan 2, wave (RAM 2x16 byte), noise;
+  length counter, envelope, frame sequencer 512 Hz.
+- Direct Sound A/B: FIFO 32 byte, digerakkan Timer 0/1, diisi ulang DMA 1/2
+  (timing "special"). Mixer memakai SOUNDBIAS dan penjepitan 10-bit.
+- Menu: PENGATURAN > SUARA. Baris: SUARA hidup/mati, VOLUME 0-100%
+  (Enter = naik 20%, kiri/kanan = 10%), KELUARAN stereo/mono. Tersimpan di
+  C:\Data\N-GBA\ (sound_on.dat, volume.dat, stereo.dat).
+- Keluaran 22050 Hz stereo 16-bit lewat thread audio terpisah
+  (CMdaAudioOutputStream). Mono = kiri dan kanan digabung di mixer.
+- Bila suara mati atau backend gagal, sampel tidak dihitung (hemat CPU);
+  FIFO/DMA suara tetap berjalan agar perilaku game tidak berubah.
+- Workflow mendeteksi header/target audio di SDK. Jika build dengan backend
+  gagal, workflow otomatis membangun ulang TANPA keluaran audio dan memberi
+  peringatan (file symbian-targets.txt dan build-first-try.log ikut di artifact).
 
-Tampilan status kini memuat FPS (frame per detik nyata). Kirim angka FPS itu
-agar kecepatan di E6 bisa dinilai. File gba_bios.bin tidak dipakai (emulator
-memakai BIOS HLE) dan tidak disertakan di zip.
+Pengujian di PC: `tests/host_core/run.sh` menjalankan apu_test.cpp (frekuensi
+440 Hz / 256 Hz / 1 kHz tepat, length, envelope, noise, FIFO+DMA tanpa putus,
+mono/stereo, volume, flush/trim ring buffer).
 
-## Pembaruan 7: fitur suara (Volume, Mono/Stereo) untuk Nokia E6 ARMv6
-Menu PENGATURAN kini punya: SUARA (hidup/mati), VOLUME (0-100%, langkah 10%),
-KELUARAN (stereo/mono). Semuanya disimpan (C:\Data\N-GBA\sound.dat,
-volume.dat, output.dat). Default: suara MATI (aman), nyalakan di Pengaturan.
-
-Emulasi (gba_apu.cc, teruji di PC dengan ROM Pokemon Emerald asli):
-- PSG kanal 1 (kotak + sweep), 2 (kotak), 3 (wave RAM), 4 (noise), envelope,
-  length counter, frame sequencer 512 Hz
-- Direct Sound A/B: FIFO 8-bit diumpan timer 0/1 + DMA khusus (timing 3)
-- mixer stereo/mono, volume utama, filter pembuang offset DC, 32 kHz 16-bit
-- hasil: nada 440 Hz terukur 438 Hz; volume 50% = amplitudo setengah; kanal
-  kiri/kanan terpisah; musik Emerald terdengar utuh (lihat klip demo WAV)
-
-Keluaran ke perangkat (gba_audio_out.cc): thread audio Symbian terpisah
-dengan CMdaAudioOutputStream, buffer 3x32 ms. Backend ini hanya dibangun bila
-SDK build memiliki MdaAudioOutputStream.h dan mediaclientaudiostream (dideteksi
-otomatis di workflow). Jika tidak ada, build tetap berhasil tanpa suara dan menu
-menampilkan "SUARA: TIDAK TERSEDIA". Workflow punya input enable_audio
-(Run workflow -> matikan) bila link library audio bermasalah.
-
-Belum teruji di E6: keluaran audio asli. Bila emulasi lebih lambat dari
-kecepatan nyata (lihat FPS di layar), suara akan terputus-putus.
+Belum diuji: kompilasi dengan SDK Symbian dan suara di Nokia E6 asli. Jika
+emulasi belum mencapai 59,7 fps, suara akan terputus-putus (ini wajar).

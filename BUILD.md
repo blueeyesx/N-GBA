@@ -1,22 +1,11 @@
-# Build and test
+# Build N-GBA
 
-## Portable frontend/model
+## Native Symbian build
 
-```sh
-cmake -S . -B build -G Ninja -DNGBA_HOST_TESTS=ON
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
+The active device build is driven by `.github/workflows/ngba-native-gui.yml`. It targets Nokia E6 / Symbian Anna ARMv6 and builds the native N-GBA application using the configured Symbian toolchain.
 
-## Fetch mGBA source and validate upstream host build
+Push changes to the source files covered by the workflow, then check the GitHub Actions run and its uploaded build artifact before installing it on the device.
 
-```sh
-scripts/fetch-core.sh
-scripts/build-mgba-host.sh
-```
+## Emulator implementation
 
-The upstream core is fetched at tag `0.10.5`; CI validates the library-only host build. This is **not** a Symbian cross-build and is not yet connected to the N-GBA frontend adapter.
-
-## Symbian SDK pipeline
-
-The `symbian-platform-probe` workflow is manually dispatched and gated by repository variable `SYMBIAN_PLATFORM_SDK_READY=true`. It installs the published tool and runs `symbian doctor` and `symbian toolchain probe`. The actual ARM target SDK must be provisioned using the platform project's documented SDK setup; the current project has no completed native Symbian frontend or SIS manifest, so this stage intentionally does not claim to create a SIS/SISX.
+N-GBA contains its own native GBA implementation. It does not fetch, build, link or require mGBA. The principal emulator and display sources are under `src/`, including the ARM7TDMI CPU, GBA memory, PPU, ROM loader and Symbian screen view.
