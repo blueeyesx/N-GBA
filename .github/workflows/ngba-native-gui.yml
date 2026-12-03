@@ -175,14 +175,11 @@ jobs:
           cp src/gba_apu.cc \
             "$PROJECT/src/gba_apu.cc"
 
-          cp src/gba_audio_out.h \
-            "$PROJECT/src/gba_audio_out.h"
+          cp src/audio_out.h \
+            "$PROJECT/src/audio_out.h"
 
-          cp src/gba_audio_out.h \
-            "$PROJECT/gba_audio_out.h"
-
-          cp src/gba_audio_out.cc \
-            "$PROJECT/src/gba_audio_out.cc"
+          cp src/audio_out.cc \
+            "$PROJECT/src/audio_out.cc"
 
           cp src/gba_ppu.h \
             "$PROJECT/src/gba_ppu.h"
@@ -350,8 +347,8 @@ jobs:
           test -s "$PROJECT/src/gba_memory.cc"
           test -s "$PROJECT/src/gba_apu.h"
           test -s "$PROJECT/src/gba_apu.cc"
-          test -s "$PROJECT/src/gba_audio_out.h"
-          test -s "$PROJECT/src/gba_audio_out.cc"
+          test -s "$PROJECT/src/audio_out.h"
+          test -s "$PROJECT/src/audio_out.cc"
           test -s "$PROJECT/src/gba_ppu.h"
           test -s "$PROJECT/src/gba_ppu.cc"
           test -s "$PROJECT/src/gba_screen_view.h"
@@ -369,8 +366,8 @@ jobs:
           grep -q 'NgbaApuAdvance' "$PROJECT/src/gba_apu.cc"
           grep -q 'NgbaApuAdvance' "$PROJECT/src/gba_apu.cc"
           grep -q 'NgbaApuRead' "$PROJECT/src/gba_apu.cc"
-          grep -q 'CMdaAudioOutputStream' "$PROJECT/src/gba_audio_out.cc"
-          grep -q 'NgbaAudioOutStart' "$PROJECT/src/gba_audio_out.cc"
+          grep -q 'NgbaAudioOutBackendAvailable' "$PROJECT/src/audio_out.cc"
+          grep -q 'NgbaAudioOutStart' "$PROJECT/src/audio_out.cc"
           grep -q 'NgbaApuWrite' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
