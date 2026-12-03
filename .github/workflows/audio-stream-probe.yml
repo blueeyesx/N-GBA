@@ -64,6 +64,17 @@ jobs:
             exit 1
           fi
           echo "MDA audio stream import marker found."
+      - name: Create and inspect SIS installer
+        shell: bash
+        run: |
+          set -e
+          symbian package --project "$PROJECT" \\
+            --artifact "$PROJECT/.symbian/build/audio_stream_probe.exe" \\
+            --output "$PROJECT/.symbian/package"
+          SIS="$PROJECT/.symbian/package/audio_stream_probe.sis"
+          test -s "$SIS"
+          ls -lh "$SIS"
+          symbian inspect --format sis "$SIS"
       - name: Upload probe executable and package
         if: always()
         uses: actions/upload-artifact@v4
