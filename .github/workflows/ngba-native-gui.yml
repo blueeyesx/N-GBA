@@ -426,7 +426,38 @@ jobs:
         run: |
           set -e
 
-          if ! symbian app build --project "$PROJECT"; then
+          echo "== Header audio yang ada di SDK =="
+          find "$HOME/dev/symbian-sdk" \( -iname '*audiooutputstream*' \
+            -o -iname '*AudioStream*' \) 2>/dev/null | head -30 || true
+
+          set +e
+          symbian app build --project "$PROJECT" 2>&1 \
+            | tee "$RUNNER_TEMP/build-first-try.log"
+          RC=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$RC" -ne 0 ] && grep -q 'NGBA_AUDIO_OUT' \
+              "$PROJECT/CMakeLists.txt"; then
+            echo "::warning::Build dengan backend audio GAGAL (kode $RC)."
+            echo "::warning::Mengulang TANPA keluaran audio (SIS akan SENYAP)."
+            echo "::warning::Penyebabnya ada di build-first-try.log."
+
+            python3 - "$PROJECT/CMakeLists.txt" <<'PYFIX'
+          import pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          text = path.read_text()
+          text = re.sub(
+              r'target_compile_definitions\(\s*ngba_native_gui\s+PRIVATE\s+NGBA_AUDIO_OUT=1\s*\)',
+              '', text)
+          path.write_text(text)
+          PYFIX
+
+            rm -rf "$PROJECT/.symbian/build"
+            RC=0
+            symbian app build --project "$PROJECT" || RC=$?
+          fi
+
+          if [ "$RC" -ne 0 ]; then
             echo "BUILD FAILED. Dumping ELF program headers for diagnosis."
             find "$PROJECT/.symbian" -type f -name '*.elf' -print
             while IFS= read -r ELF; do
@@ -507,3 +538,4 @@ jobs:
             ${{ runner.temp }}/ngba_native_gui/.symbian/package/
             ${{ runner.temp }}/ngba-e32-inspection.txt
             ${{ runner.temp }}/ngba-sis-inspection.txt
+            ${{ runner.temp }}/build-first-try.log
