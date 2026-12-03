@@ -1,4 +1,4 @@
-name: N-GBA - Window Server Startup Probe
+name: N-GBA - MDA Audio Stream Probe
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build GUI-only startup test - ARMv6
+    name: Build MDA audio probe - ARMv6
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -50,7 +50,7 @@ jobs:
           cp tests/audio_stream_probe/ui.cc "$PROJECT/ui.cc"
           cp tests/audio_stream_probe/ui.h "$PROJECT/ui.h"
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
-      - name: Build GUI-only probe
+      - name: Build MDA audio probe - ARMv6
         shell: bash
         run: |
           set -e
@@ -58,12 +58,12 @@ jobs:
           EXE="$PROJECT/.symbian/build/audio_stream_probe.exe"
           test -s "$EXE"
           ls -lh "$EXE"
-          symbian inspect --format e32 "$EXE" | tee "$RUNNER_TEMP/window-probe-e32-inspection.txt"
-          if strings "$EXE" | grep -qi "mediaclientaudiostream"; then
-            echo "ERROR: Unexpected MDA import in GUI-only executable."
+          symbian inspect --format e32 "$EXE" | tee "$RUNNER_TEMP/mda-audio-probe-e32-inspection.txt"
+          if ! strings "$EXE" | grep -qi "mediaclientaudiostream"; then
+            echo "ERROR: MDA Audio Stream import was not found in executable."
             exit 1
           fi
-          echo "Verified: GUI-only executable has no MDA audio import."
+          echo "Verified: MDA Audio Stream import is present."
       - name: Create and inspect SIS installer
         shell: bash
         run: |
@@ -75,13 +75,13 @@ jobs:
           test -s "$SIS"
           ls -lh "$SIS"
           symbian inspect --format sis "$SIS"
-      - name: Upload GUI-only executable and package
+      - name: Upload MDA audio probe executable and package
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Window-Server-Probe-ARMv6
+          name: N-GBA-MDA-Audio-Probe-ARMv6
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/audio_stream_probe/.symbian/build/
             ${{ runner.temp }}/audio_stream_probe/.symbian/package/
-            ${{ runner.temp }}/window-probe-e32-inspection.txt
+            ${{ runner.temp }}/mda-audio-probe-e32-inspection.txt
