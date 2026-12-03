@@ -1,0 +1,17 @@
+[project]
+name = "audio_stream_probe"
+kind = "e32-import"
+architecture = "armv6"
+cmake_preset = "symbian-pic"
+uid3 = 0xe0000e03
+
+[package]
+uid = 0xe0000f03
+name = "N-GBA Audio Stream Probe"
+vendor = "Stellar Dragon"
+executable_name = "audio_stream_probe.exe"
+version = [1, 0, 0]
+
+[application]
+caption = "Audio Probe"
+short_caption = "Audio Probe"
