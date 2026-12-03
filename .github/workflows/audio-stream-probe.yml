@@ -68,8 +68,8 @@ jobs:
         shell: bash
         run: |
           set -e
-          symbian package --project "$PROJECT" \\
-            --artifact "$PROJECT/.symbian/build/audio_stream_probe.exe" \\
+          symbian package --project "$PROJECT" \
+            --artifact "$PROJECT/.symbian/build/audio_stream_probe.exe" \
             --output "$PROJECT/.symbian/package"
           SIS="$PROJECT/.symbian/package/audio_stream_probe.sis"
           test -s "$SIS"
