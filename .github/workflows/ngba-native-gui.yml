@@ -278,22 +278,10 @@ jobs:
               Symbian::BitmapGdi
               Symbian::FontStore
               Symbian::FileServer
-              Symbian::AudioStream
           )
 
-          symbian_enable_native_leaves(
-              ngba_native_gui
-              SOURCES src/audio_out.cc
-          )
-
-          # Mengaktifkan backend audio sungguhan di audio_out.cc.
-          # Tanpa definisi ini file tersebut dikompilasi sebagai stub dan
-          # NgbaAudioOutStart() mengembalikan KErrNotSupported (-5).
-          target_compile_definitions(
-              ngba_native_gui
-              PRIVATE
-              NGBA_AUDIO_OUT=1
-          )
+          # Backend MDA audio dinonaktifkan sementara agar executable
+          # tidak mengimpor mediaclientaudiostream.dll pada Symbian Anna.
 
           target_compile_options(
               ngba_native_gui
