@@ -286,6 +286,15 @@ jobs:
               SOURCES src/audio_out.cc
           )
 
+          # Mengaktifkan backend audio sungguhan di audio_out.cc.
+          # Tanpa definisi ini file tersebut dikompilasi sebagai stub dan
+          # NgbaAudioOutStart() mengembalikan KErrNotSupported (-5).
+          target_compile_definitions(
+              ngba_native_gui
+              PRIVATE
+              NGBA_AUDIO_OUT=1
+          )
+
           target_compile_options(
               ngba_native_gui
               PRIVATE
