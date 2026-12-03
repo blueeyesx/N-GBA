@@ -1,16 +1,9 @@
-
-#include <thread>
-
 #include "window_server.h"
 
-int main() {
-    int result = 0;
-
-    std::thread windowServerThread([&result]() {
-        result = GuiWindowServerMain();
-    });
-
-    windowServerThread.join();
-
-    return result;
+// Symbian Window Server dijalankan pada thread aplikasi utama.
+// Jangan membuat std::thread: target SDK Nokia E6 tidak memerlukan
+// thread tambahan untuk menjalankan event loop Window Server.
+int main()
+{
+    return GuiWindowServerMain();
 }
