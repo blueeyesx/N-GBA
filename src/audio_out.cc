@@ -11,7 +11,7 @@
 #ifdef NGBA_AUDIO_OUT
 
 #include <e32base.h>
-#include <MdaAudioOutputStream.h>
+#include <mdaaudiooutputstream.h>
 
 namespace
 {
