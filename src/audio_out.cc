@@ -1,4 +1,8 @@
 
+#ifndef NGBA_AUDIO_OUT
+#define NGBA_AUDIO_OUT 1
+#endif
+
 #include "audio_out.h"
 #include "gba_apu.h"
 
