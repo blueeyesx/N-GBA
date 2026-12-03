@@ -77,17 +77,8 @@ int RunFeature(void* absl_nullable) {
   return error;
 }
 
-GLDEF_C TInt E32Main() {
-  CTrapCleanup* cleanup = CTrapCleanup::New();
-  if (cleanup == nullptr) return KErrNoMemory;
-
-  TInt result = KErrNone;
-  TRAPD(error,
-        result = classic_demo_ui::Show(
-            _L("N-GBA AUDIO TEST"), _L("Plays a short 250 Hz test tone."),
-            _L("MDA PCM16 mono 8000 Hz"), _L("TONE PLAYED"), &RunFeature,
-            nullptr));
-
-  delete cleanup;
-  return error == KErrNone ? result : error;
+int main() {
+  return classic_demo_ui::Show(
+      _L("N-GBA AUDIO TEST"), _L("Plays a short 250 Hz test tone."),
+      _L("MDA PCM16 mono 8000 Hz"), _L("TONE PLAYED"), &RunFeature, nullptr);
 }
