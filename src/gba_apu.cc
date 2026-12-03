@@ -2,792 +2,895 @@
 #include "gba_apu.h"
 #include "gba_memory.h"
 
+#include <e32std.h>
+#include <string.h>
+
+// Penghalang kompiler untuk ring buffer antar-thread (satu inti CPU).
+#if defined(__GNUC__)
+#define NGBA_BARRIER() __asm__ __volatile__("" ::: "memory")
+#else
+#define NGBA_BARRIER() ((void)0)
+#endif
+
 namespace
 {
-    const TInt KCpuClock = 16777216;
-    const TInt KRingFrames = 16384;           // kapasitas ring buffer (frame)
+    const TUint32 KCpuHz = 16777216u;
+    const TInt KSeqCycles = 32768;      // frame sequencer 512 Hz
 
-    // ------------------------------------------------------------
-    // Keadaan kanal
-    // ------------------------------------------------------------
+    const TInt KCyclesPerSampleBase =
+        static_cast<TInt>(KCpuHz / static_cast<TUint32>(KNgbaApuSampleRate));
+    const TInt KCyclesPerSampleRem =
+        static_cast<TInt>(KCpuHz % static_cast<TUint32>(KNgbaApuSampleRate));
+
+    const TInt KRingFrames = 8192;      // harus pangkat dua (~370 ms)
+    const TInt KRingMask = KRingFrames - 1;
+
+    const TInt KRegBase = 0x60;
+    const TInt KRegCount = 0x48;        // 0x60 .. 0xA7
+    const TInt KFifoSize = 32;
+    const TInt KMaxEventsPerTimer = 32;
+
+    // Pola siklus kerja gelombang persegi (8 langkah).
+    const TUint8 KDuty[4] = { 0x01, 0x81, 0x87, 0x7E };
+
+    // ----------------------------------------------------------
+    // KEADAAN
+    // ----------------------------------------------------------
+
+    TUint8 gReg[KRegCount];
+    TUint8 gWave[2][16];
+
     struct TSquare
     {
-        TBool on;
-        TInt duty;
-        TInt step;          // 0..7
-        TInt timer;         // sisa siklus sampai langkah berikutnya
-        TInt period;        // siklus per langkah = 16 * (2048 - freq)
-        TInt freq;
-        TInt vol;           // volume saat ini 0..15
-        TInt envPace;
-        TInt envDir;        // 1 = naik
-        TInt envCounter;
-        TInt length;
+        TBool active;
+        TBool dac;
+        TBool hasSweep;
+        TInt  duty;
+        TInt  phase;
+        TInt  timer;
+        TInt  freq;
+        TInt  length;
         TBool lenEnable;
+        TInt  vol;
+        TInt  initVol;
+        TInt  envDir;
+        TInt  envPeriod;
+        TInt  envTimer;
         // Sweep (hanya kanal 1)
-        TInt sweepShift;
-        TInt sweepDir;      // 1 = turun
-        TInt sweepPace;
-        TInt sweepCounter;
-        TInt shadow;
+        TInt  sweepPeriod;
+        TInt  sweepShift;
+        TInt  sweepDir;
+        TInt  sweepTimer;
+        TInt  shadow;
         TBool sweepOn;
     };
 
     struct TWave
     {
-        TBool on;
-        TBool dacOn;
+        TBool active;
+        TBool dac;
         TBool dim64;
-        TInt playBank;
-        TInt index;
-        TInt timer;
-        TInt period;        // 8 * (2048 - freq)
-        TInt freq;
-        TInt volCode;       // 0 senyap, 1 100%, 2 50%, 3 25%
-        TBool force75;
-        TInt length;        // maksimum 256
+        TInt  bank;
+        TInt  pos;
+        TInt  timer;
+        TInt  freq;
+        TInt  length;
         TBool lenEnable;
-        TUint8 ram[2][16];
+        TInt  volCode;
+        TBool force75;
     };
 
     struct TNoise
     {
-        TBool on;
-        TInt timer;
-        TInt period;
-        TUint32 lfsr;
-        TBool narrow;       // lebar 7-bit
-        TInt vol;
-        TInt envPace;
-        TInt envDir;
-        TInt envCounter;
-        TInt length;
+        TBool active;
+        TBool dac;
+        TInt  length;
         TBool lenEnable;
-        TInt divisor;
-        TInt shift;
+        TInt  vol;
+        TInt  initVol;
+        TInt  envDir;
+        TInt  envPeriod;
+        TInt  envTimer;
+        TInt  divider;
+        TInt  shift;
+        TBool width7;
+        TUint32 lfsr;
+        TInt  timer;
     };
 
-    struct TFifo
-    {
-        TInt8 data[32];
-        TInt head;
-        TInt count;
-        TInt8 current;
-    };
+    TSquare gSq[2];
+    TWave   gWv;
+    TNoise  gNz;
 
-    TSquare gCh1;
-    TSquare gCh2;
-    TWave gCh3;
-    TNoise gCh4;
-    TFifo gFifo[2];
+    TBool gMaster = EFalse;
+    TInt  gSeqStep = 0;
+    TInt  gSeqAcc = 0;
 
-    TBool gMixEnabled = EFalse;
-    TInt gVolume = 100;
-    TBool gStereo = ETrue;
+    // Nilai register yang dipakai mixer (di-cache saat register ditulis).
+    TUint16 gCntL = 0;
+    TUint16 gCntH = 0;
+    TInt    gBias = 0x200;
 
-    TInt gSeqAccum = 0;
-    TInt gSeqStep = 0;
-    TInt64 gSampleAccum = 0;          // dalam siklus * 65536
+    // FIFO Direct Sound.
+    TInt8 gFifo[2][KFifoSize];
+    TInt  gFifoRd[2];
+    TInt  gFifoCnt[2];
+    TInt  gFifoCur[2];
+
+    // Peristiwa overflow timer 0/1 pada potongan waktu berjalan.
+    TInt gEvRemain[2];
+    TInt gEvNext[2];
+    TInt gEvPeriod[2];
+
+    // Waktu keluaran.
+    TUint32 gSampleAcc = 0;
+    TInt    gCycFrac = 0;
+
+    // Penyaring DC (high-pass sederhana, ~14 Hz).
     TInt gHpL = 0, gHpR = 0, gPrevL = 0, gPrevR = 0;
 
-    // Ring buffer dipakai bersama thread emulasi (menulis) dan thread audio
-    // Symbian (membaca), jadi dilindungi RFastLock.
-    RFastLock gLock;
-    TBool gLockReady = EFalse;
+    // Pengaturan pengguna (dibaca dari thread lain, jadi volatile).
+    volatile TInt gOutputActive = 0;
+    volatile TInt gStereo = 1;
+    volatile TInt gVolumePercent = 100;
+    volatile TInt gGain = 256;          // 0..256
 
-    struct TAutoLock
-    {
-        TAutoLock()
-        {
-            if (gLockReady)
-                gLock.Wait();
-        }
-
-        ~TAutoLock()
-        {
-            if (gLockReady)
-                gLock.Signal();
-        }
-    };
-
+    // Ring buffer stereo.
     TInt16 gRing[KRingFrames * 2];
-    TInt gRingRead = 0;
-    TInt gRingWrite = 0;
-    TInt gRingCount = 0;
+    volatile TUint32 gRingW = 0;
+    volatile TUint32 gRingR = 0;
 
-    // ------------------------------------------------------------
-    // Akses register (dibaca dari I/O memori)
-    // ------------------------------------------------------------
-    inline TInt Reg16(TInt aOffset)
+    // ----------------------------------------------------------
+    // BANTUAN
+    // ----------------------------------------------------------
+
+    inline TInt SquarePeriod(TInt aFreq)
     {
-        return gNgbaIo[aOffset] | (gNgbaIo[aOffset + 1] << 8);
+        return 16 * (2048 - aFreq);
     }
 
-    inline TBool MasterOn()
+    inline TInt WavePeriod(TInt aFreq)
     {
-        return (gNgbaIo[0x84] & 0x80) != 0;
+        return 8 * (2048 - aFreq);
     }
 
-    TInt MinI(TInt a, TInt b) { return a < b ? a : b; }
-
-    // ------------------------------------------------------------
-    // Pemuatan register ke keadaan kanal
-    // ------------------------------------------------------------
-    void LoadEnvelope(TInt aReg, TInt& aPace, TInt& aDir)
+    inline TInt NoisePeriod(const TNoise& aN)
     {
-        aPace = (aReg >> 8) & 7;
-        aDir = (aReg >> 11) & 1;
+        const TInt base = (aN.divider == 0) ? 32 : 64 * aN.divider;
+        return base << aN.shift;
     }
 
-    void LoadSquare(TSquare& c, TInt aRegDuty, TInt aRegFreq)
+    inline TInt ClampInt(TInt aV, TInt aMin, TInt aMax)
     {
-        c.duty = (aRegDuty >> 6) & 3;
-        LoadEnvelope(aRegDuty, c.envPace, c.envDir);
-        c.freq = aRegFreq & 0x7FF;
-        c.period = 16 * (2048 - c.freq);
-        c.lenEnable = (aRegFreq & 0x4000) != 0;
+        if (aV < aMin)
+            return aMin;
+        if (aV > aMax)
+            return aMax;
+        return aV;
     }
 
-    void TriggerSquare(TSquare& c, TInt aRegDuty, TBool aIsCh1)
+    void ClearChannels()
     {
-        const TInt initialVol = (aRegDuty >> 12) & 15;
-        const TBool dac = (aRegDuty & 0xF800) != 0;
+        Mem::FillZ(gSq, sizeof(gSq));
+        Mem::FillZ(&gWv, sizeof(gWv));
+        Mem::FillZ(&gNz, sizeof(gNz));
 
-        c.on = dac;
-        c.step = 0;
-        c.timer = c.period;
-        c.vol = initialVol;
-        c.envCounter = c.envPace;
-
-        if (c.length == 0)
-            c.length = 64;
-
-        if (aIsCh1)
-        {
-            const TInt sw = Reg16(0x60);
-
-            c.sweepShift = sw & 7;
-            c.sweepDir = (sw >> 3) & 1;
-            c.sweepPace = (sw >> 4) & 7;
-            c.sweepCounter = c.sweepPace ? c.sweepPace : 8;
-            c.shadow = c.freq;
-            c.sweepOn = (c.sweepPace != 0 || c.sweepShift != 0);
-        }
+        gSq[0].hasSweep = ETrue;
+        gNz.lfsr = 0x7FFFu;
+        gSeqStep = 0;
+        gSeqAcc = 0;
     }
 
-    void LoadWave()
+    void UpdateCachedRegisters()
     {
-        const TInt l = Reg16(0x70);
-        const TInt h = Reg16(0x72);
-        const TInt x = Reg16(0x74);
-
-        gCh3.dim64 = (l & 0x20) != 0;
-        gCh3.playBank = (l >> 6) & 1;
-        gCh3.dacOn = (l & 0x80) != 0;
-        gCh3.volCode = (h >> 13) & 3;
-        gCh3.force75 = (h & 0x8000) != 0;
-        gCh3.freq = x & 0x7FF;
-        gCh3.period = 8 * (2048 - gCh3.freq);
-        gCh3.lenEnable = (x & 0x4000) != 0;
-
-        if (!gCh3.dacOn)
-            gCh3.on = EFalse;
+        gCntL = static_cast<TUint16>(
+            gReg[0x80 - KRegBase] | (gReg[0x81 - KRegBase] << 8));
+        gCntH = static_cast<TUint16>(
+            gReg[0x82 - KRegBase] | (gReg[0x83 - KRegBase] << 8));
+        gBias = (gReg[0x88 - KRegBase] |
+                 ((gReg[0x89 - KRegBase] & 0x03) << 8)) & 0x3FF;
     }
 
-    void LoadNoise()
+    void ResetFifo(TInt aCh)
     {
-        const TInt h = Reg16(0x7C);
-        const TInt l = Reg16(0x78);
-
-        LoadEnvelope(l, gCh4.envPace, gCh4.envDir);
-        gCh4.divisor = h & 7;
-        gCh4.narrow = (h & 8) != 0;
-        gCh4.shift = (h >> 4) & 15;
-        gCh4.lenEnable = (h & 0x4000) != 0;
-
-        TInt s = gCh4.shift;
-
-        if (s > 13)
-            s = 13;
-
-        gCh4.period =
-            (gCh4.divisor == 0 ? 32 : 64 * gCh4.divisor) << s;
+        gFifoRd[aCh] = 0;
+        gFifoCnt[aCh] = 0;
+        gFifoCur[aCh] = 0;
+        Mem::FillZ(gFifo[aCh], KFifoSize);
     }
 
-    void ClearAllChannels()
+    void FifoPush(TInt aCh, TUint8 aValue)
     {
-        gCh1.on = EFalse;
-        gCh2.on = EFalse;
-        gCh3.on = EFalse;
-        gCh4.on = EFalse;
-    }
-
-    // ------------------------------------------------------------
-    // Frame sequencer (512 Hz)
-    // ------------------------------------------------------------
-    void ClockLengthSquare(TSquare& c)
-    {
-        if (c.lenEnable && c.length > 0)
-        {
-            if (--c.length == 0)
-                c.on = EFalse;
-        }
-    }
-
-    void ClockEnvelope(TInt& aVol, TInt aPace, TInt aDir, TInt& aCounter)
-    {
-        if (aPace == 0)
+        if (gFifoCnt[aCh] >= KFifoSize)
             return;
 
-        if (--aCounter <= 0)
+        const TInt pos = (gFifoRd[aCh] + gFifoCnt[aCh]) & (KFifoSize - 1);
+        gFifo[aCh][pos] = static_cast<TInt8>(aValue);
+        ++gFifoCnt[aCh];
+    }
+
+    // ----------------------------------------------------------
+    // PEMICU (TRIGGER) KANAL
+    // ----------------------------------------------------------
+
+    TInt SweepCalc(const TSquare& aS)
+    {
+        const TInt delta = aS.shadow >> aS.sweepShift;
+        return aS.sweepDir ? (aS.shadow - delta) : (aS.shadow + delta);
+    }
+
+    void TriggerSquare(TInt aIndex)
+    {
+        TSquare& s = gSq[aIndex];
+
+        s.active = s.dac;
+
+        if (s.length == 0)
+            s.length = 64;
+
+        s.timer = SquarePeriod(s.freq);
+        s.vol = s.initVol;
+        s.envTimer = (s.envPeriod != 0) ? s.envPeriod : 8;
+
+        if (s.hasSweep)
         {
-            aCounter = aPace;
+            s.shadow = s.freq;
+            s.sweepTimer = (s.sweepPeriod != 0) ? s.sweepPeriod : 8;
+            s.sweepOn = (s.sweepPeriod != 0 || s.sweepShift != 0);
+
+            if (s.sweepShift != 0 && SweepCalc(s) > 2047)
+                s.active = EFalse;
+        }
+    }
+
+    void TriggerWave()
+    {
+        gWv.active = gWv.dac;
+
+        if (gWv.length == 0)
+            gWv.length = 256;
+
+        gWv.pos = 0;
+        gWv.timer = WavePeriod(gWv.freq);
+    }
+
+    void TriggerNoise()
+    {
+        gNz.active = gNz.dac;
+
+        if (gNz.length == 0)
+            gNz.length = 64;
+
+        gNz.vol = gNz.initVol;
+        gNz.envTimer = (gNz.envPeriod != 0) ? gNz.envPeriod : 8;
+        gNz.lfsr = gNz.width7 ? 0x7Fu : 0x7FFFu;
+        gNz.timer = NoisePeriod(gNz);
+    }
+
+    // ----------------------------------------------------------
+    // FRAME SEQUENCER (512 Hz)
+    // ----------------------------------------------------------
+
+    void ClockSquareLength(TSquare& aS)
+    {
+        if (aS.lenEnable && aS.length > 0)
+        {
+            if (--aS.length == 0)
+                aS.active = EFalse;
+        }
+    }
+
+    void ClockEnvelope(TInt& aVol, TInt& aTimer, TInt aPeriod, TInt aDir)
+    {
+        if (aPeriod == 0)
+            return;
+
+        if (--aTimer <= 0)
+        {
+            aTimer = aPeriod;
 
             if (aDir)
             {
                 if (aVol < 15)
                     ++aVol;
             }
-            else if (aVol > 0)
+            else
             {
-                --aVol;
+                if (aVol > 0)
+                    --aVol;
             }
         }
     }
 
     void ClockSweep()
     {
-        TSquare& c = gCh1;
+        TSquare& s = gSq[0];
 
-        if (!c.on || !c.sweepOn)
+        if (!s.active || !s.sweepOn)
             return;
 
-        if (--c.sweepCounter > 0)
+        if (--s.sweepTimer > 0)
             return;
 
-        c.sweepCounter = c.sweepPace ? c.sweepPace : 8;
+        s.sweepTimer = (s.sweepPeriod != 0) ? s.sweepPeriod : 8;
 
-        if (c.sweepPace == 0)
+        if (s.sweepPeriod == 0)
             return;
 
-        const TInt delta = c.shadow >> c.sweepShift;
-        const TInt next = c.sweepDir ? c.shadow - delta : c.shadow + delta;
+        const TInt next = SweepCalc(s);
 
         if (next > 2047)
         {
-            c.on = EFalse;
+            s.active = EFalse;
+            return;
         }
-        else if (c.sweepShift != 0 && next >= 0)
+
+        if (s.sweepShift != 0)
         {
-            c.shadow = next;
-            c.freq = next;
-            c.period = 16 * (2048 - next);
+            s.shadow = next;
+            s.freq = next;
+
+            if (SweepCalc(s) > 2047)
+                s.active = EFalse;
         }
     }
 
-    void SequencerStep()
+    void ClockSequencer()
     {
-        const TInt s = gSeqStep;
+        const TInt step = gSeqStep;
 
-        if ((s & 1) == 0)
+        if ((step & 1) == 0)
         {
-            ClockLengthSquare(gCh1);
-            ClockLengthSquare(gCh2);
+            ClockSquareLength(gSq[0]);
+            ClockSquareLength(gSq[1]);
 
-            if (gCh3.lenEnable && gCh3.length > 0)
+            if (gWv.lenEnable && gWv.length > 0)
             {
-                if (--gCh3.length == 0)
-                    gCh3.on = EFalse;
+                if (--gWv.length == 0)
+                    gWv.active = EFalse;
             }
 
-            if (gCh4.lenEnable && gCh4.length > 0)
+            if (gNz.lenEnable && gNz.length > 0)
             {
-                if (--gCh4.length == 0)
-                    gCh4.on = EFalse;
+                if (--gNz.length == 0)
+                    gNz.active = EFalse;
             }
         }
 
-        if (s == 2 || s == 6)
+        if (step == 2 || step == 6)
             ClockSweep();
 
-        if (s == 7)
+        if (step == 7)
         {
-            if (gCh1.on)
-                ClockEnvelope(gCh1.vol, gCh1.envPace, gCh1.envDir, gCh1.envCounter);
-
-            if (gCh2.on)
-                ClockEnvelope(gCh2.vol, gCh2.envPace, gCh2.envDir, gCh2.envCounter);
-
-            if (gCh4.on)
-                ClockEnvelope(gCh4.vol, gCh4.envPace, gCh4.envDir, gCh4.envCounter);
+            ClockEnvelope(
+                gSq[0].vol, gSq[0].envTimer,
+                gSq[0].envPeriod, gSq[0].envDir);
+            ClockEnvelope(
+                gSq[1].vol, gSq[1].envTimer,
+                gSq[1].envPeriod, gSq[1].envDir);
+            ClockEnvelope(
+                gNz.vol, gNz.envTimer,
+                gNz.envPeriod, gNz.envDir);
         }
 
-        gSeqStep = (gSeqStep + 1) & 7;
+        gSeqStep = (step + 1) & 7;
     }
 
-    // ------------------------------------------------------------
-    // Rata-rata keluaran kanal selama satu sampel (skala 256)
-    // ------------------------------------------------------------
-    const TUint8 KDuty[4] = { 0x01, 0x81, 0x87, 0x7E };
+    // ----------------------------------------------------------
+    // PEMBANGKIT KANAL
+    // ----------------------------------------------------------
 
-    TInt AvgSquare(TSquare& c, TInt aCycles)
+    void AdvanceSquare(TSquare& aS, TInt aCycles)
     {
-        if (!c.on || c.vol == 0)
-            return 0;
-
-        const TUint8 pattern = KDuty[c.duty];
-
-        // Frekuensi sangat tinggi: pakai rata-rata siklus kerja (hemat CPU).
-        if (c.period < 48)
-        {
-            TInt bits = 0;
-
-            for (TInt i = 0; i < 8; ++i)
-                bits += (pattern >> i) & 1;
-
-            return (c.vol * 256 * bits) / 8;
-        }
-
-        TInt remaining = aCycles;
-        TInt sum = 0;
-
-        while (remaining > 0)
-        {
-            const TInt seg = MinI(c.timer, remaining);
-            const TInt level = ((pattern >> c.step) & 1) ? c.vol : 0;
-
-            sum += level * seg;
-            c.timer -= seg;
-            remaining -= seg;
-
-            if (c.timer <= 0)
-            {
-                c.step = (c.step + 1) & 7;
-                c.timer += c.period;
-            }
-        }
-
-        return (sum * 256) / aCycles;
-    }
-
-    TInt WaveSample()
-    {
-        TInt idx = gCh3.index;
-        TInt bank = gCh3.playBank;
-
-        if (gCh3.dim64)
-        {
-            bank = (idx >> 5) & 1;
-            idx &= 31;
-        }
-        else
-        {
-            idx &= 31;
-        }
-
-        const TUint8 byte = gCh3.ram[bank][idx >> 1];
-        TInt nib = (idx & 1) ? (byte & 15) : (byte >> 4);
-
-        switch (gCh3.volCode)
-        {
-        case 0: nib = 0; break;
-        case 1: break;
-        case 2: nib >>= 1; break;
-        default: nib >>= 2; break;
-        }
-
-        if (gCh3.force75)
-            nib = (nib * 3) / 4;
-
-        return nib;
-    }
-
-    TInt AvgWave(TInt aCycles)
-    {
-        if (!gCh3.on || !gCh3.dacOn)
-            return 0;
-
-        const TInt mask = gCh3.dim64 ? 63 : 31;
-
-        if (gCh3.period < 48)
-            return WaveSample() * 256;
-
-        TInt remaining = aCycles;
-        TInt sum = 0;
-
-        while (remaining > 0)
-        {
-            const TInt seg = MinI(gCh3.timer, remaining);
-
-            sum += WaveSample() * seg;
-            gCh3.timer -= seg;
-            remaining -= seg;
-
-            if (gCh3.timer <= 0)
-            {
-                gCh3.index = (gCh3.index + 1) & mask;
-                gCh3.timer += gCh3.period;
-            }
-        }
-
-        return (sum * 256) / aCycles;
-    }
-
-    TInt AvgNoise(TInt aCycles)
-    {
-        TNoise& n = gCh4;
-
-        if (!n.on || n.vol == 0)
-            return 0;
-
-        TInt remaining = aCycles;
-        TInt sum = 0;
-
-        while (remaining > 0)
-        {
-            const TInt seg = MinI(n.timer, remaining);
-            const TInt level = (n.lfsr & 1) ? 0 : n.vol;
-
-            sum += level * seg;
-            n.timer -= seg;
-            remaining -= seg;
-
-            if (n.timer <= 0)
-            {
-                const TUint32 x = (n.lfsr ^ (n.lfsr >> 1)) & 1;
-
-                n.lfsr >>= 1;
-                n.lfsr |= x << 14;
-
-                if (n.narrow)
-                {
-                    n.lfsr &= ~(1u << 6);
-                    n.lfsr |= x << 6;
-                }
-
-                n.timer += n.period;
-            }
-        }
-
-        return (sum * 256) / aCycles;
-    }
-
-    // ------------------------------------------------------------
-    // Menghasilkan satu sampel stereo
-    // ------------------------------------------------------------
-    void PushFrame(TInt aL, TInt aR)
-    {
-        TAutoLock lock;
-
-        if (gRingCount >= KRingFrames)
-        {
-            // Penuh: buang frame terlama agar latensi tidak menumpuk.
-            gRingRead = (gRingRead + 1) % KRingFrames;
-            --gRingCount;
-        }
-
-        if (gStereo)
-        {
-            gRing[gRingWrite * 2] = static_cast<TInt16>(aL);
-            gRing[gRingWrite * 2 + 1] = static_cast<TInt16>(aR);
-        }
-        else
-        {
-            gRing[gRingWrite * 2] = static_cast<TInt16>((aL + aR) / 2);
-        }
-
-        gRingWrite = (gRingWrite + 1) % KRingFrames;
-        ++gRingCount;
-    }
-
-    TInt Clip(TInt v)
-    {
-        if (v > 32767) return 32767;
-        if (v < -32768) return -32768;
-        return v;
-    }
-
-    void GenerateSample(TInt aCycles)
-    {
-        gSeqAccum += aCycles;
-
-        while (gSeqAccum >= 32768)
-        {
-            gSeqAccum -= 32768;
-            SequencerStep();
-        }
-
-        const TInt cnt_l = Reg16(0x80);
-        const TInt cnt_h = Reg16(0x82);
-
-        TInt psg[4];
-        psg[0] = AvgSquare(gCh1, aCycles);
-        psg[1] = AvgSquare(gCh2, aCycles);
-        psg[2] = AvgWave(aCycles);
-        psg[3] = AvgNoise(aCycles);
-
-        TInt sumR = 0;
-        TInt sumL = 0;
-
-        for (TInt i = 0; i < 4; ++i)
-        {
-            if (cnt_l & (0x0100 << i)) sumR += psg[i];
-            if (cnt_l & (0x1000 << i)) sumL += psg[i];
-        }
-
-        const TInt volR = (cnt_l & 7) + 1;
-        const TInt volL = ((cnt_l >> 4) & 7) + 1;
-
-        const TInt ratioCode = cnt_h & 3;
-        const TInt ratio = ratioCode == 0 ? 1 : (ratioCode == 1 ? 2 : 4);
-
-        TInt left = (sumL * volL * ratio) / 4;
-        TInt right = (sumR * volR * ratio) / 4;
-
-        // Direct Sound: sampel 8-bit bertanda, 100% = x4, 50% = x2.
-        const TInt aShift = (cnt_h & 0x0004) ? 0 : 1;
-        const TInt bShift = (cnt_h & 0x0008) ? 0 : 1;
-
-        const TInt a = (gFifo[0].current * 4) >> aShift;
-        const TInt b = (gFifo[1].current * 4) >> bShift;
-
-        if (cnt_h & 0x0200) left += a * 256;
-        if (cnt_h & 0x0100) right += a * 256;
-        if (cnt_h & 0x2000) left += b * 256;
-        if (cnt_h & 0x1000) right += b * 256;
-
-        // Penguatan ke 16-bit (maks. sekitar +-1500 -> +-32000) x volume.
-        const TInt gain = (36 * 256 * gVolume) / 100;
-
-        TInt outL = (left * gain) >> 16;
-        TInt outR = (right * gain) >> 16;
-
-        // Filter high-pass sederhana: membuang offset DC kanal PSG.
-        gHpL = outL - gPrevL + gHpL - (gHpL >> 7);
-        gHpR = outR - gPrevR + gHpR - (gHpR >> 7);
-        gPrevL = outL;
-        gPrevR = outR;
-
-        PushFrame(Clip(gHpL), Clip(gHpR));
-    }
-
-    // ------------------------------------------------------------
-    // FIFO
-    // ------------------------------------------------------------
-    void FifoPush(TInt aFifo, TUint8 aValue)
-    {
-        TFifo& f = gFifo[aFifo];
-
-        if (f.count >= 32)
+        if (!aS.active)
             return;
 
-        f.data[(f.head + f.count) & 31] = static_cast<TInt8>(aValue);
-        ++f.count;
-    }
-
-    void FifoClear(TInt aFifo)
-    {
-        gFifo[aFifo].head = 0;
-        gFifo[aFifo].count = 0;
-        gFifo[aFifo].current = 0;
-    }
-}
-
-// ------------------------------------------------------------
-// API
-// ------------------------------------------------------------
-void NgbaApuReset()
-{
-    if (!gLockReady)
-        gLockReady = (gLock.CreateLocal() == KErrNone);
-
-    TAutoLock lock;
-
-    Mem::FillZ(&gCh1, sizeof(gCh1));
-    Mem::FillZ(&gCh2, sizeof(gCh2));
-    Mem::FillZ(&gCh3, sizeof(gCh3));
-    Mem::FillZ(&gCh4, sizeof(gCh4));
-    Mem::FillZ(gFifo, sizeof(gFifo));
-
-    gCh4.lfsr = 0x7FFF;
-    gSeqAccum = 0;
-    gSeqStep = 0;
-    gSampleAccum = 0;
-    gHpL = gHpR = gPrevL = gPrevR = 0;
-    gRingRead = gRingWrite = gRingCount = 0;
-}
-
-void NgbaApuSetMixEnabled(TBool aEnabled)
-{
-    TAutoLock lock;
-
-    gMixEnabled = aEnabled;
-
-    if (!aEnabled)
-        gRingRead = gRingWrite = gRingCount = 0;
-}
-
-TBool NgbaApuMixEnabled() { return gMixEnabled; }
-
-void NgbaApuSetVolume(TInt aPercent)
-{
-    if (aPercent < 0) aPercent = 0;
-    if (aPercent > 100) aPercent = 100;
-    gVolume = aPercent;
-}
-
-TInt NgbaApuVolume() { return gVolume; }
-
-void NgbaApuSetStereo(TBool aStereo)
-{
-    TAutoLock lock;
-
-    gStereo = aStereo;
-    gRingRead = gRingWrite = gRingCount = 0;
-}
-
-TBool NgbaApuStereo() { return gStereo; }
-
-void NgbaApuWrite(TUint32 aOffset, TUint8 aValue)
-{
-    // FIFO A (0xA0-0xA3) dan FIFO B (0xA4-0xA7).
-    if (aOffset >= 0xA0 && aOffset <= 0xA7)
-    {
-        FifoPush(static_cast<TInt>((aOffset - 0xA0) >> 2), aValue);
-        return;
-    }
-
-    // WAVE RAM: tulis ke bank yang TIDAK sedang diputar.
-    if (aOffset >= 0x90 && aOffset <= 0x9F)
-    {
-        gCh3.ram[1 - gCh3.playBank][aOffset - 0x90] = aValue;
-        return;
-    }
-
-    if (aOffset == 0x84)
-    {
-        if ((aValue & 0x80) == 0)
+        if (aCycles < aS.timer)
         {
-            ClearAllChannels();
-            // Register PSG dikosongkan ketika master dimatikan.
-            for (TInt i = 0x60; i < 0x82; ++i)
-                gNgbaIo[i] = 0;
+            aS.timer -= aCycles;
+            return;
         }
 
+        const TInt period = SquarePeriod(aS.freq);
+        const TInt rem = aCycles - aS.timer;
+
+        aS.timer = period - (rem % period);
+        aS.phase = (aS.phase + 1 + rem / period) & 7;
+    }
+
+    inline TInt SquareOut(const TSquare& aS)
+    {
+        if (!aS.active)
+            return 0;
+
+        return ((KDuty[aS.duty] >> aS.phase) & 1) ? aS.vol : 0;
+    }
+
+    void AdvanceWave(TInt aCycles)
+    {
+        if (!gWv.active)
+            return;
+
+        if (aCycles < gWv.timer)
+        {
+            gWv.timer -= aCycles;
+            return;
+        }
+
+        const TInt period = WavePeriod(gWv.freq);
+        const TInt rem = aCycles - gWv.timer;
+
+        gWv.timer = period - (rem % period);
+        gWv.pos = (gWv.pos + 1 + rem / period) &
+                  (gWv.dim64 ? 63 : 31);
+    }
+
+    inline TInt WaveOut()
+    {
+        if (!gWv.active)
+            return 0;
+
+        const TInt bank = gWv.dim64 ? (gWv.pos >> 5) : gWv.bank;
+        const TInt idx = gWv.pos & 31;
+        const TUint8 byte = gWave[bank][idx >> 1];
+        const TInt nibble = (idx & 1) ? (byte & 0x0F) : (byte >> 4);
+
+        if (gWv.force75)
+            return (nibble * 3) >> 2;
+
+        switch (gWv.volCode)
+        {
+        case 1:  return nibble;
+        case 2:  return nibble >> 1;
+        case 3:  return nibble >> 2;
+        default: return 0;
+        }
+    }
+
+    void AdvanceNoise(TInt aCycles)
+    {
+        if (!gNz.active)
+            return;
+
+        if (aCycles < gNz.timer)
+        {
+            gNz.timer -= aCycles;
+            return;
+        }
+
+        const TInt period = NoisePeriod(gNz);
+        const TInt rem = aCycles - gNz.timer;
+        TInt steps = 1 + rem / period;
+
+        gNz.timer = period - (rem % period);
+
+        const TInt topBit = gNz.width7 ? 6 : 14;
+        TUint32 lfsr = gNz.lfsr;
+
+        while (steps-- > 0)
+        {
+            const TUint32 bit = (lfsr ^ (lfsr >> 1)) & 1u;
+            lfsr = (lfsr >> 1) | (bit << topBit);
+        }
+
+        gNz.lfsr = lfsr;
+    }
+
+    inline TInt NoiseOut()
+    {
+        if (!gNz.active)
+            return 0;
+
+        return (gNz.lfsr & 1u) ? 0 : gNz.vol;
+    }
+
+    // ----------------------------------------------------------
+    // RING BUFFER
+    // ----------------------------------------------------------
+
+    inline void PushFrame(TInt aL, TInt aR)
+    {
+        const TUint32 w = gRingW;
+        const TUint32 r = gRingR;
+
+        if ((w - r) >= static_cast<TUint32>(KRingFrames))
+            return;                    // penuh: buang sampel baru
+
+        const TInt pos = static_cast<TInt>(w & KRingMask) * 2;
+
+        gRing[pos] = static_cast<TInt16>(aL);
+        gRing[pos + 1] = static_cast<TInt16>(aR);
+
+        NGBA_BARRIER();
+        gRingW = w + 1;
+    }
+
+    // ----------------------------------------------------------
+    // MIXER: satu frame keluaran
+    // ----------------------------------------------------------
+
+    void EmitSample()
+    {
+        TInt cycles = KCyclesPerSampleBase;
+
+        gCycFrac += KCyclesPerSampleRem;
+
+        if (gCycFrac >= KNgbaApuSampleRate)
+        {
+            gCycFrac -= KNgbaApuSampleRate;
+            ++cycles;
+        }
+
+        // Frame sequencer.
+        gSeqAcc += cycles;
+
+        while (gSeqAcc >= KSeqCycles)
+        {
+            gSeqAcc -= KSeqCycles;
+            ClockSequencer();
+        }
+
+        if (!gMaster)
+        {
+            // Master mati: keluarkan keheningan, tetapi jaga aliran waktu.
+            gHpL -= gHpL >> 4;
+            gHpR -= gHpR >> 4;
+            PushFrame(0, 0);
+            return;
+        }
+
+        AdvanceSquare(gSq[0], cycles);
+        AdvanceSquare(gSq[1], cycles);
+        AdvanceWave(cycles);
+        AdvanceNoise(cycles);
+
+        const TInt c1 = SquareOut(gSq[0]);
+        const TInt c2 = SquareOut(gSq[1]);
+        const TInt c3 = WaveOut();
+        const TInt c4 = NoiseOut();
+
+        TInt psgL = 0;
+        TInt psgR = 0;
+
+        if (gCntL & 0x0100u) psgR += c1;
+        if (gCntL & 0x0200u) psgR += c2;
+        if (gCntL & 0x0400u) psgR += c3;
+        if (gCntL & 0x0800u) psgR += c4;
+        if (gCntL & 0x1000u) psgL += c1;
+        if (gCntL & 0x2000u) psgL += c2;
+        if (gCntL & 0x4000u) psgL += c3;
+        if (gCntL & 0x8000u) psgL += c4;
+
+        psgR *= static_cast<TInt>(gCntL & 7u) + 1;
+        psgL *= static_cast<TInt>((gCntL >> 4) & 7u) + 1;
+
+        switch (gCntH & 3u)
+        {
+        case 0:  psgL >>= 2; psgR >>= 2; break;
+        case 1:  psgL >>= 1; psgR >>= 1; break;
+        default: break;
+        }
+
+        // Direct Sound: sampel 8-bit bertanda, 100% = x4, 50% = x2.
+        TInt dsL = 0;
+        TInt dsR = 0;
+
+        const TInt a = gFifoCur[0] * ((gCntH & 0x0004u) ? 4 : 2);
+        const TInt b = gFifoCur[1] * ((gCntH & 0x0008u) ? 4 : 2);
+
+        if (gCntH & 0x0200u) dsL += a;
+        if (gCntH & 0x0100u) dsR += a;
+        if (gCntH & 0x2000u) dsL += b;
+        if (gCntH & 0x1000u) dsR += b;
+
+        // SOUNDBIAS + penjepitan 10-bit, lalu pusatkan kembali.
+        TInt l = ClampInt(gBias + psgL + dsL, 0, 0x3FF) - gBias;
+        TInt r = ClampInt(gBias + psgR + dsR, 0, 0x3FF) - gBias;
+
+        l <<= 6;
+        r <<= 6;
+
+        if (!gStereo)
+        {
+            const TInt m = (l + r) >> 1;
+            l = m;
+            r = m;
+        }
+
+        // Buang komponen DC (PSG selalu bernilai positif).
+        gHpL = l - gPrevL + gHpL - (gHpL >> 8);
+        gHpR = r - gPrevR + gHpR - (gHpR >> 8);
+        gPrevL = l;
+        gPrevR = r;
+
+        const TInt gain = gGain;
+
+        l = (gHpL * gain) >> 8;
+        r = (gHpR * gain) >> 8;
+
+        PushFrame(
+            ClampInt(l, -32768, 32767),
+            ClampInt(r, -32768, 32767));
+    }
+
+    // Maju aCycles siklus; sampel dihasilkan bila ada perangkat keluaran.
+    void Consume(TInt aCycles)
+    {
+        if (!gOutputActive)
+            return;
+
+        while (aCycles > 0)
+        {
+            const TInt slice = (aCycles > 65536) ? 65536 : aCycles;
+            aCycles -= slice;
+
+            gSampleAcc += static_cast<TUint32>(slice) *
+                          static_cast<TUint32>(KNgbaApuSampleRate);
+
+            while (gSampleAcc >= KCpuHz)
+            {
+                gSampleAcc -= KCpuHz;
+                EmitSample();
+            }
+        }
+    }
+
+    // ----------------------------------------------------------
+    // TIMER -> FIFO
+    // ----------------------------------------------------------
+
+    void OnTimerOverflow(TInt aTimer)
+    {
+        for (TInt ch = 0; ch < 2; ++ch)
+        {
+            const TInt select = (gCntH >> (10 + ch * 4)) & 1;
+
+            if (select != aTimer)
+                continue;
+
+            if (gFifoCnt[ch] > 0)
+            {
+                gFifoCur[ch] = gFifo[ch][gFifoRd[ch]];
+                gFifoRd[ch] = (gFifoRd[ch] + 1) & (KFifoSize - 1);
+                --gFifoCnt[ch];
+            }
+
+            // Setengah kosong: minta DMA mengisi 4 word lagi.
+            if (gFifoCnt[ch] <= 16)
+                NgbaMemoryRunFifoDma(ch);
+        }
+    }
+}
+
+// ---------------------------------------------------------
+// API
+// ---------------------------------------------------------
+
+void NgbaApuReset()
+{
+    Mem::FillZ(gReg, sizeof(gReg));
+    Mem::FillZ(gWave, sizeof(gWave));
+
+    ClearChannels();
+
+    gMaster = EFalse;
+
+    ResetFifo(0);
+    ResetFifo(1);
+
+    gReg[0x88 - KRegBase] = 0x00;
+    gReg[0x89 - KRegBase] = 0x02;       // SOUNDBIAS = 0x0200
+
+    UpdateCachedRegisters();
+
+    gEvRemain[0] = gEvRemain[1] = 0;
+    gEvNext[0] = gEvNext[1] = 0;
+    gEvPeriod[0] = gEvPeriod[1] = 1;
+
+    gSampleAcc = 0;
+    gCycFrac = 0;
+    gHpL = gHpR = gPrevL = gPrevR = 0;
+
+    NgbaApuFlush();
+}
+
+void NgbaApuWrite8(TUint32 aOffset, TUint8 aValue)
+{
+    if (aOffset < static_cast<TUint32>(KRegBase) ||
+        aOffset >= static_cast<TUint32>(KRegBase + KRegCount))
+        return;
+
+    // RAM gelombang: CPU mengakses bank yang TIDAK sedang diputar.
+    if (aOffset >= 0x90u && aOffset <= 0x9Fu)
+    {
+        const TInt bank = gWv.bank ^ 1;
+        gWave[bank][aOffset - 0x90u] = aValue;
         return;
     }
 
-    if (!MasterOn() && aOffset < 0x82)
+    // FIFO Direct Sound A (0xA0-0xA3) dan B (0xA4-0xA7).
+    if (aOffset >= 0xA0u)
+    {
+        FifoPush((aOffset >= 0xA4u) ? 1 : 0, aValue);
+        return;
+    }
+
+    const TInt o = static_cast<TInt>(aOffset);
+
+    // SOUNDCNT_X: hanya bit 7 (master enable) yang bisa ditulis.
+    if (o == 0x84)
+    {
+        const TBool on = (aValue & 0x80u) != 0;
+
+        if (!on && gMaster)
+        {
+            // Mematikan master mengosongkan semua register PSG.
+            Mem::FillZ(&gReg[0x60 - KRegBase], 0x80 - 0x60 + 2);
+            ClearChannels();
+        }
+
+        gMaster = on;
+        gReg[o - KRegBase] = static_cast<TUint8>(aValue & 0x80u);
+        return;
+    }
+
+    // SOUNDCNT_H (0x82/0x83) dan SOUNDBIAS (0x88/0x89) selalu bisa ditulis.
+    if (o == 0x82 || o == 0x83 || o == 0x88 || o == 0x89 ||
+        o == 0x85 || o == 0x86 || o == 0x87 ||
+        o == 0x8A || o == 0x8B || o == 0x8C || o == 0x8D ||
+        o == 0x8E || o == 0x8F)
+    {
+        gReg[o - KRegBase] = aValue;
+
+        if (o == 0x83)
+        {
+            // Bit 11 / bit 15: kosongkan FIFO A / B.
+            if (aValue & 0x08u)
+                ResetFifo(0);
+
+            if (aValue & 0x80u)
+                ResetFifo(1);
+
+            gReg[o - KRegBase] &= 0x77;   // bit reset tidak tersimpan
+        }
+
+        UpdateCachedRegisters();
+        return;
+    }
+
+    // Register PSG tidak bisa ditulis selama master mati.
+    if (!gMaster)
         return;
 
-    switch (aOffset)
+    gReg[o - KRegBase] = aValue;
+
+    switch (o)
     {
-    // ---- Kanal 1 ----
+    // ---------------- Kanal 1 ----------------
     case 0x60:
+        gSq[0].sweepShift = aValue & 7;
+        gSq[0].sweepDir = (aValue >> 3) & 1;
+        gSq[0].sweepPeriod = (aValue >> 4) & 7;
         break;
 
     case 0x62:
-        // Byte rendah: panjang (6 bit) + duty.
-        gCh1.length = 64 - (aValue & 63);
-        LoadSquare(gCh1, Reg16(0x62), Reg16(0x64));
+        gSq[0].length = 64 - (aValue & 0x3F);
+        gSq[0].duty = aValue >> 6;
         break;
 
     case 0x63:
-        LoadSquare(gCh1, Reg16(0x62), Reg16(0x64));
+        gSq[0].initVol = aValue >> 4;
+        gSq[0].envDir = (aValue >> 3) & 1;
+        gSq[0].envPeriod = aValue & 7;
+        gSq[0].dac = (aValue & 0xF8u) != 0;
+
+        if (!gSq[0].dac)
+            gSq[0].active = EFalse;
         break;
 
     case 0x64:
-        LoadSquare(gCh1, Reg16(0x62), Reg16(0x64));
+        gSq[0].freq = (gSq[0].freq & 0x700) | aValue;
         break;
 
     case 0x65:
-        LoadSquare(gCh1, Reg16(0x62), Reg16(0x64));
+        gSq[0].freq = (gSq[0].freq & 0x0FF) | ((aValue & 7) << 8);
+        gSq[0].lenEnable = (aValue & 0x40u) != 0;
 
-        if (aValue & 0x80)
-            TriggerSquare(gCh1, Reg16(0x62), ETrue);
-
+        if (aValue & 0x80u)
+            TriggerSquare(0);
         break;
 
-    // ---- Kanal 2 ----
+    // ---------------- Kanal 2 ----------------
     case 0x68:
-        gCh2.length = 64 - (aValue & 63);
-        LoadSquare(gCh2, Reg16(0x68), Reg16(0x6C));
+        gSq[1].length = 64 - (aValue & 0x3F);
+        gSq[1].duty = aValue >> 6;
         break;
 
     case 0x69:
+        gSq[1].initVol = aValue >> 4;
+        gSq[1].envDir = (aValue >> 3) & 1;
+        gSq[1].envPeriod = aValue & 7;
+        gSq[1].dac = (aValue & 0xF8u) != 0;
+
+        if (!gSq[1].dac)
+            gSq[1].active = EFalse;
+        break;
+
     case 0x6C:
-        LoadSquare(gCh2, Reg16(0x68), Reg16(0x6C));
+        gSq[1].freq = (gSq[1].freq & 0x700) | aValue;
         break;
 
     case 0x6D:
-        LoadSquare(gCh2, Reg16(0x68), Reg16(0x6C));
+        gSq[1].freq = (gSq[1].freq & 0x0FF) | ((aValue & 7) << 8);
+        gSq[1].lenEnable = (aValue & 0x40u) != 0;
 
-        if (aValue & 0x80)
-            TriggerSquare(gCh2, Reg16(0x68), EFalse);
-
+        if (aValue & 0x80u)
+            TriggerSquare(1);
         break;
 
-    // ---- Kanal 3 ----
+    // ---------------- Kanal 3 (wave) ----------------
     case 0x70:
-    case 0x71:
-    case 0x72:
-    case 0x73:
-    case 0x74:
-        if (aOffset == 0x72)
-            gCh3.length = 256 - aValue;
+        gWv.dim64 = (aValue & 0x20u) != 0;
+        gWv.bank = (aValue >> 6) & 1;
+        gWv.dac = (aValue & 0x80u) != 0;
 
-        LoadWave();
+        if (!gWv.dac)
+            gWv.active = EFalse;
+        break;
+
+    case 0x72:
+        gWv.length = 256 - aValue;
+        break;
+
+    case 0x73:
+        gWv.volCode = (aValue >> 5) & 3;
+        gWv.force75 = (aValue & 0x80u) != 0;
+        break;
+
+    case 0x74:
+        gWv.freq = (gWv.freq & 0x700) | aValue;
         break;
 
     case 0x75:
-        LoadWave();
+        gWv.freq = (gWv.freq & 0x0FF) | ((aValue & 7) << 8);
+        gWv.lenEnable = (aValue & 0x40u) != 0;
 
-        if ((aValue & 0x80) && gCh3.dacOn)
-        {
-            gCh3.on = ETrue;
-            gCh3.index = 0;
-            gCh3.timer = gCh3.period;
-
-            if (gCh3.length == 0)
-                gCh3.length = 256;
-        }
-
+        if (aValue & 0x80u)
+            TriggerWave();
         break;
 
-    // ---- Kanal 4 ----
+    // ---------------- Kanal 4 (noise) ----------------
     case 0x78:
-        gCh4.length = 64 - (aValue & 63);
-        LoadNoise();
+        gNz.length = 64 - (aValue & 0x3F);
         break;
 
     case 0x79:
+        gNz.initVol = aValue >> 4;
+        gNz.envDir = (aValue >> 3) & 1;
+        gNz.envPeriod = aValue & 7;
+        gNz.dac = (aValue & 0xF8u) != 0;
+
+        if (!gNz.dac)
+            gNz.active = EFalse;
+        break;
+
     case 0x7C:
-        LoadNoise();
+        gNz.divider = aValue & 7;
+        gNz.width7 = (aValue & 0x08u) != 0;
+        gNz.shift = (aValue >> 4) & 15;
         break;
 
     case 0x7D:
-        LoadNoise();
+        gNz.lenEnable = (aValue & 0x40u) != 0;
 
-        if (aValue & 0x80)
-        {
-            const TInt l = Reg16(0x78);
-
-            gCh4.on = (l & 0xF800) != 0;
-            gCh4.vol = (l >> 12) & 15;
-            gCh4.envCounter = gCh4.envPace;
-            gCh4.lfsr = 0x7FFF;
-            gCh4.timer = gCh4.period;
-
-            if (gCh4.length == 0)
-                gCh4.length = 64;
-        }
-
+        if (aValue & 0x80u)
+            TriggerNoise();
         break;
 
-    // ---- SOUNDCNT_H: reset FIFO ----
-    case 0x83:
-        if (aValue & 0x08) FifoClear(0);
-        if (aValue & 0x80) FifoClear(1);
+    // ---------------- Mixer PSG ----------------
+    case 0x80:
+    case 0x81:
+        UpdateCachedRegisters();
         break;
 
     default:
@@ -795,107 +898,228 @@ void NgbaApuWrite(TUint32 aOffset, TUint8 aValue)
     }
 }
 
-TBool NgbaApuReadSpecial(TUint32 aOffset, TUint8& aValue)
+TUint8 NgbaApuRead8(TUint32 aOffset)
 {
-    if (aOffset == 0x84)
+    if (aOffset < static_cast<TUint32>(KRegBase) ||
+        aOffset >= static_cast<TUint32>(KRegBase + KRegCount))
+        return 0;
+
+    if (aOffset >= 0x90u && aOffset <= 0x9Fu)
+        return gWave[gWv.bank ^ 1][aOffset - 0x90u];
+
+    if (aOffset >= 0xA0u)
+        return 0;
+
+    if (aOffset == 0x84u)
     {
-        TUint8 status = static_cast<TUint8>(gNgbaIo[0x84] & 0x80);
+        TUint8 value = gMaster ? 0x80 : 0x00;
 
-        if (gCh1.on) status |= 1;
-        if (gCh2.on) status |= 2;
-        if (gCh3.on) status |= 4;
-        if (gCh4.on) status |= 8;
+        if (gMaster)
+        {
+            if (gSq[0].active) value |= 0x01;
+            if (gSq[1].active) value |= 0x02;
+            if (gWv.active)    value |= 0x04;
+            if (gNz.active)    value |= 0x08;
+        }
 
-        aValue = status;
-        return ETrue;
+        return value;
     }
 
-    if (aOffset >= 0x90 && aOffset <= 0x9F)
-    {
-        aValue = gCh3.ram[1 - gCh3.playBank][aOffset - 0x90];
-        return ETrue;
-    }
+    return gReg[aOffset - KRegBase];
+}
 
-    // Register FIFO hanya-tulis.
-    if (aOffset >= 0xA0 && aOffset <= 0xA7)
-    {
-        aValue = 0;
-        return ETrue;
-    }
+void NgbaApuTimerOverflow(
+    TInt aTimer,
+    TInt aCount,
+    TInt aFirstCycle,
+    TInt aPeriodCycles
+)
+{
+    if (aTimer < 0 || aTimer > 1 || aCount <= 0)
+        return;
 
-    return EFalse;
+    if (aCount > KMaxEventsPerTimer)
+        aCount = KMaxEventsPerTimer;
+
+    gEvRemain[aTimer] = aCount;
+    gEvNext[aTimer] = (aFirstCycle < 0) ? 0 : aFirstCycle;
+    gEvPeriod[aTimer] = (aPeriodCycles < 1) ? 1 : aPeriodCycles;
 }
 
 void NgbaApuAdvance(TInt aCycles)
 {
-    if (!gMixEnabled || aCycles <= 0)
+    if (aCycles <= 0)
         return;
 
-    // Laju sampel tetap: 16777216 / 32000 = 524.288 siklus.
-    const TInt64 cps =
-        (static_cast<TInt64>(KCpuClock) << 16) / KNgbaApuSampleRate;
+    TInt now = 0;
 
-    gSampleAccum += static_cast<TInt64>(aCycles) << 16;
-
-    while (gSampleAccum >= cps)
+    for (;;)
     {
-        gSampleAccum -= cps;
-        GenerateSample(static_cast<TInt>(cps >> 16));
-    }
-}
+        TInt which = -1;
+        TInt when = aCycles;
 
-void NgbaApuTimerOverflow(TInt aTimer)
-{
-    const TInt cnt_h = Reg16(0x82);
-
-    for (TInt f = 0; f < 2; ++f)
-    {
-        const TInt sel = (cnt_h >> (f == 0 ? 10 : 14)) & 1;
-
-        if (sel != aTimer)
-            continue;
-
-        TFifo& fifo = gFifo[f];
-
-        if (fifo.count > 0)
+        for (TInt t = 0; t < 2; ++t)
         {
-            fifo.current = fifo.data[fifo.head];
-            fifo.head = (fifo.head + 1) & 31;
-            --fifo.count;
+            if (gEvRemain[t] <= 0)
+                continue;
+
+            const TInt time =
+                (gEvNext[t] > aCycles) ? aCycles : gEvNext[t];
+
+            if (which < 0 || time < when)
+            {
+                which = t;
+                when = time;
+            }
         }
 
-        // FIFO hampir kosong: minta DMA mengisi 16 byte lagi.
-        if (fifo.count <= 16)
-            NgbaMemoryRunSoundDma(f);
+        if (which < 0)
+            break;
+
+        if (when > now)
+        {
+            Consume(when - now);
+            now = when;
+        }
+
+        gEvNext[which] += gEvPeriod[which];
+        --gEvRemain[which];
+
+        OnTimerOverflow(which);
     }
+
+    if (aCycles > now)
+        Consume(aCycles - now);
+
+    gEvRemain[0] = 0;
+    gEvRemain[1] = 0;
 }
 
-TInt NgbaApuRead(TInt16* aDest, TInt aFrames)
+// ---------------------------------------------------------
+// PENGATURAN PENGGUNA
+// ---------------------------------------------------------
+
+void NgbaApuSetOutputActive(TBool aActive)
 {
-    TAutoLock lock;
-
-    const TInt channels = gStereo ? 2 : 1;
-    TInt got = 0;
-
-    while (got < aFrames && gRingCount > 0)
+    if (aActive && !gOutputActive)
     {
-        for (TInt c = 0; c < channels; ++c)
-            aDest[got * channels + c] = gRing[gRingRead * 2 + c];
-
-        gRingRead = (gRingRead + 1) % KRingFrames;
-        --gRingCount;
-        ++got;
+        gSampleAcc = 0;
+        gHpL = gHpR = gPrevL = gPrevR = 0;
     }
 
-    for (TInt i = got * channels; i < aFrames * channels; ++i)
-        aDest[i] = 0;
+    gOutputActive = aActive ? 1 : 0;
+}
 
-    return got;
+TBool NgbaApuOutputActive()
+{
+    return gOutputActive != 0;
+}
+
+void NgbaApuSetVolume(TInt aPercent)
+{
+    gVolumePercent = ClampInt(aPercent, 0, 100);
+    gGain = (gVolumePercent * 256) / 100;
+}
+
+TInt NgbaApuVolume()
+{
+    return gVolumePercent;
+}
+
+void NgbaApuSetStereo(TBool aStereo)
+{
+    gStereo = aStereo ? 1 : 0;
+}
+
+TBool NgbaApuStereo()
+{
+    return gStereo != 0;
+}
+
+// ---------------------------------------------------------
+// RING BUFFER (sisi pembaca)
+// ---------------------------------------------------------
+
+TInt NgbaApuReadFrames(TInt16* aDest, TInt aFrames)
+{
+    if (aDest == NULL || aFrames <= 0)
+        return 0;
+
+    const TUint32 r = gRingR;
+    const TUint32 w = gRingW;
+
+    NGBA_BARRIER();
+
+    const TUint32 avail = w - r;
+
+    if (avail > static_cast<TUint32>(KRingFrames))
+    {
+        // Ring buffer baru di-flush saat pembacaan: sinkronkan ulang.
+        gRingR = w;
+        return 0;
+    }
+
+    TInt n = aFrames;
+
+    if (static_cast<TUint32>(n) > avail)
+        n = static_cast<TInt>(avail);
+
+    for (TInt i = 0; i < n; ++i)
+    {
+        const TInt pos =
+            static_cast<TInt>((r + static_cast<TUint32>(i)) & KRingMask) * 2;
+
+        aDest[i * 2] = gRing[pos];
+        aDest[i * 2 + 1] = gRing[pos + 1];
+    }
+
+    NGBA_BARRIER();
+    gRingR = r + static_cast<TUint32>(n);
+
+    return n;
 }
 
 TInt NgbaApuBufferedFrames()
 {
-    TAutoLock lock;
+    const TUint32 avail = gRingW - gRingR;
 
-    return gRingCount;
+    if (avail > static_cast<TUint32>(KRingFrames))
+        return 0;
+
+    return static_cast<TInt>(avail);
+}
+
+void NgbaApuFlush()
+{
+    gRingR = gRingW;
+}
+
+void NgbaApuTrimTo(TInt aKeepFrames)
+{
+    const TUint32 w = gRingW;
+    const TUint32 avail = w - gRingR;
+
+    if (aKeepFrames < 0)
+        aKeepFrames = 0;
+
+    if (avail <= static_cast<TUint32>(KRingFrames) &&
+        avail > static_cast<TUint32>(aKeepFrames))
+    {
+        gRingR = w - static_cast<TUint32>(aKeepFrames);
+    }
+}
+
+TUint32 NgbaApuStatus()
+{
+    TUint32 status = 0;
+
+    if (gMaster)       status |= 0x01;
+    if (gSq[0].active) status |= 0x02;
+    if (gSq[1].active) status |= 0x04;
+    if (gWv.active)    status |= 0x08;
+    if (gNz.active)    status |= 0x10;
+    if (gFifoCnt[0] > 0) status |= 0x100;
+    if (gFifoCnt[1] > 0) status |= 0x200;
+
+    return status;
 }

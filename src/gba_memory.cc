@@ -1,60 +1,14 @@
 
 #include "gba_memory.h"
-#include "gba_apu.h"
 #include "gba_ppu.h"
+#include "gba_apu.h"
 
 #include <e32std.h>
 #include <f32file.h>
-
-// Variabel yang dibaca inline dari arm7tdmi.cc pada setiap instruksi.
-TBool gNgbaMemoryReady = EFalse;
-TBool gNgbaHaltRequested = EFalse;
-TUint8 gNgbaIo[0x400];
+#include <string.h>
 
 namespace
 {
-    void MemoryDiag(const TDesC& aMessage)
-    {
-        RFs fs;
-        if (fs.Connect() != KErrNone)
-            return;
-
-        RFile file;
-        TInt error = file.Open(
-            fs,
-            _L("E:\\GBA\\ngba.log"),
-            EFileWrite | EFileShareAny
-        );
-
-        if (error == KErrNotFound || error == KErrPathNotFound)
-        {
-            error = file.Create(
-                fs,
-                _L("E:\\GBA\\ngba.log"),
-                EFileWrite | EFileShareAny
-            );
-        }
-
-        if (error == KErrNone)
-        {
-            TInt position = 0;
-            if (file.Seek(ESeekEnd, position) == KErrNone)
-            {
-                TBuf8<160> line;
-                line.Append(_L8("N-GBA | "));
-                for (TInt i = 0; i < aMessage.Length() && line.Length() < 150; ++i)
-                {
-                    const TUint16 c = aMessage[i];
-                    line.Append(c <= 255 ? static_cast<TUint8>(c) : static_cast<TUint8>('?'));
-                }
-                line.Append(_L8("\r\n"));
-                file.Write(line);
-            }
-            file.Close();
-        }
-        fs.Close();
-    }
-
     const TInt KEwramSize = 0x40000;
     const TInt KIwramSize = 0x8000;
     const TInt KIoSize = 0x400;
@@ -63,12 +17,11 @@ namespace
     const TInt KOamSize = 0x400;
     const TInt KSramSize = 0x10000;
 
-    // Cache ROM: direct-mapped, 16 slot x 4 KB = 64 KB.
-    // Batas RW segment Symbian E32 untuk target ARMv6 mengharuskan
-    // jejak BSS tetap di bawah 1 MB; cache 64 KB tetap menghindari
-    // pembacaan file pada setiap akses ROM.
+    // Cache ROM: direct-mapped, 64 slot x 4 KB = 256 KB.
+    // (Sebelumnya hanya 1 blok 4 KB, sehingga fetch kode dan baca data
+    //  ROM bergantian memicu pembacaan file di setiap akses.)
     const TInt KRomCacheSize = 4096;
-    const TInt KRomCacheSlots = 16;
+    const TInt KRomCacheSlots = 64;
 
     const TUint32 KEwramBase = 0x02000000u;
     const TUint32 KIwramBase = 0x03000000u;
@@ -84,6 +37,7 @@ namespace
 
     TUint8 gEwram[KEwramSize];
     TUint8 gIwram[KIwramSize];
+    TUint8 gIo[KIoSize];
     TUint8 gPalette[KPaletteSize];
     TUint8 gVram[KVramSize];
     TUint8 gOam[KOamSize];
@@ -138,6 +92,7 @@ namespace
     }
 
     // --- Keypad, DMA, Timer, Halt ---
+    TBool gHaltRequest = EFalse;
 
     TBool gDmaEnabled[4];
     TUint32 gDmaSrc[4];
@@ -150,6 +105,7 @@ namespace
     const TInt KTimerDiv[4] = { 1, 64, 256, 1024 };
 
     TInt gRomSize = 0;
+    TBool gReady = EFalse;
 
     TBool IsPpuIoAddress(TUint32 aAddress)
     {
@@ -174,12 +130,12 @@ namespace
     {
         Mem::FillZ(gEwram, sizeof(gEwram));
         Mem::FillZ(gIwram, sizeof(gIwram));
-        Mem::FillZ(gNgbaIo, sizeof(gNgbaIo));
+        Mem::FillZ(gIo, sizeof(gIo));
         Mem::FillZ(gPalette, sizeof(gPalette));
         Mem::FillZ(gVram, sizeof(gVram));
         Mem::FillZ(gOam, sizeof(gOam));
         // Flash dan EEPROM kosong bernilai 0xFF.
-        Mem::Fill(gSave, sizeof(gSave), 0xFF);
+        memset(gSave, 0xFF, sizeof(gSave));
         gSaveType = ESaveSram;
         gSaveDirty = EFalse;
         gSavePathValid = EFalse;
@@ -192,13 +148,11 @@ namespace
         gEepromAddrBits = 14;
         gEepromReadAddr = 0;
 
-        NgbaApuReset();
-
         // KEYINPUT: aktif-rendah, 0x03FF = tidak ada tombol ditekan.
-        gNgbaIo[0x130] = 0xFF;
-        gNgbaIo[0x131] = 0x03;
+        gIo[0x130] = 0xFF;
+        gIo[0x131] = 0x03;
 
-        gNgbaHaltRequested = EFalse;
+        gHaltRequest = EFalse;
 
         for (TInt i = 0; i < 4; ++i)
         {
@@ -210,6 +164,9 @@ namespace
             gTimerCounter[i] = 0;
             gTimerFrac[i] = 0;
         }
+
+        // Register suara (0x60-0xA7) dikelola oleh APU.
+        NgbaApuReset();
     }
 
     TUint8 ReadArray(
@@ -396,7 +353,7 @@ namespace
 
             if (aAddr == 0x5555u && aValue == 0x10)
             {
-                Mem::Fill(gSave, chipSize, 0xFF);
+                memset(gSave, 0xFF, chipSize);
                 gSaveDirty = ETrue;
             }
             else if (aValue == 0x30)
@@ -404,7 +361,7 @@ namespace
                 const TInt base =
                     (gFlashBank * 0x10000 + (aAddr & 0xF000u)) &
                     (KSaveBytes - 1);
-                Mem::Fill(gSave + base, 0x1000, 0xFF);
+                memset(gSave + base, 0xFF, 0x1000);
                 gSaveDirty = ETrue;
             }
 
@@ -533,18 +490,6 @@ namespace
         return EFalse;
     }
 
-    // Pembanding penanda ASCII (tanpa bergantung pada memcmp).
-    TBool MatchTag(const TUint8* aData, const char* aTag, TInt aLength)
-    {
-        for (TInt i = 0; i < aLength; ++i)
-        {
-            if (aData[i] != static_cast<TUint8>(aTag[i]))
-                return EFalse;
-        }
-
-        return ETrue;
-    }
-
     // Mencari penanda library save pada ROM (EEPROM_V, FLASH1M_V, ...).
     TUint8 gScanBuffer[0x10000 + 16];
 
@@ -578,41 +523,41 @@ namespace
                 const TInt left = n - i;
 
                 if (c == 'F' && left >= 9 &&
-                    MatchTag(t, "FLASH1M_V", 9))
+                    memcmp(t, "FLASH1M_V", 9) == 0)
                 {
                     gSaveType = ESaveFlash128;
                     return;
                 }
 
                 if (c == 'F' && left >= 10 &&
-                    MatchTag(t, "FLASH512_V", 10))
+                    memcmp(t, "FLASH512_V", 10) == 0)
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'F' && left >= 7 &&
-                    MatchTag(t, "FLASH_V", 7))
+                    memcmp(t, "FLASH_V", 7) == 0)
                 {
                     gSaveType = ESaveFlash64;
                     return;
                 }
 
                 if (c == 'E' && left >= 8 &&
-                    MatchTag(t, "EEPROM_V", 8))
+                    memcmp(t, "EEPROM_V", 8) == 0)
                 {
                     gSaveType = ESaveEeprom;
                     return;
                 }
 
                 if (c == 'S' && left >= 6 &&
-                    MatchTag(t, "SRAM_V", 6))
+                    memcmp(t, "SRAM_V", 6) == 0)
                     sawSram = ETrue;
             }
 
             // Sisakan 15 byte terakhir agar penanda di batas blok terbaca.
             carry = (n >= 15) ? 15 : n;
-            Mem::Move(gScanBuffer, gScanBuffer + n - carry, carry);
+            memmove(gScanBuffer, gScanBuffer + n - carry, carry);
             pos += des.Length();
         }
 
@@ -681,16 +626,16 @@ namespace
     inline TUint16 IoU16(TInt aOffset)
     {
         return static_cast<TUint16>(
-            gNgbaIo[aOffset] | (static_cast<TUint16>(gNgbaIo[aOffset + 1]) << 8)
+            gIo[aOffset] | (static_cast<TUint16>(gIo[aOffset + 1]) << 8)
         );
     }
 
     inline TUint32 IoU32(TInt aOffset)
     {
-        return static_cast<TUint32>(gNgbaIo[aOffset]) |
-               (static_cast<TUint32>(gNgbaIo[aOffset + 1]) << 8) |
-               (static_cast<TUint32>(gNgbaIo[aOffset + 2]) << 16) |
-               (static_cast<TUint32>(gNgbaIo[aOffset + 3]) << 24);
+        return static_cast<TUint32>(gIo[aOffset]) |
+               (static_cast<TUint32>(gIo[aOffset + 1]) << 8) |
+               (static_cast<TUint32>(gIo[aOffset + 2]) << 16) |
+               (static_cast<TUint32>(gIo[aOffset + 3]) << 24);
     }
 
     TUint32 DmaCountFromRegister(TInt aChannel)
@@ -734,30 +679,17 @@ namespace
         const TInt base = 0xB0 + aChannel * 12;
         const TUint16 ctrl = IoU16(base + 10);
 
-        TInt dstCtl = (ctrl >> 5) & 3;
+        const TInt dstCtl = (ctrl >> 5) & 3;
         const TInt srcCtl = (ctrl >> 7) & 3;
-        TBool word = (ctrl & (1u << 10)) != 0;
+        const TBool word = (ctrl & (1u << 10)) != 0;
         const TBool repeat = (ctrl & (1u << 9)) != 0;
         const TInt timing = (ctrl >> 12) & 3;
-
-        // Timing 3 pada DMA1/2 = pengisi FIFO suara: selalu 4 word 32-bit
-        // ke alamat tujuan tetap.
-        const TBool soundFifo =
-            (timing == 3) && (aChannel == 1 || aChannel == 2);
-
-        TUint32 count = gDmaCount[aChannel];
-
-        if (soundFifo)
-        {
-            count = 4;
-            word = ETrue;
-            dstCtl = 2;
-        }
 
         const TInt32 unit = word ? 4 : 2;
 
         TUint32 src = gDmaSrc[aChannel];
         TUint32 dst = gDmaDst[aChannel];
+        const TUint32 count = gDmaCount[aChannel];
 
         src &= word ? ~3u : ~1u;
         dst &= word ? ~3u : ~1u;
@@ -793,8 +725,7 @@ namespace
 
         if (repeat && timing != 0)
         {
-            gDmaCount[aChannel] =
-                soundFifo ? 4u : DmaCountFromRegister(aChannel);
+            gDmaCount[aChannel] = DmaCountFromRegister(aChannel);
 
             if (dstCtl == 3)
             {
@@ -806,7 +737,7 @@ namespace
         else
         {
             gDmaEnabled[aChannel] = EFalse;
-            gNgbaIo[base + 11] &= 0x7F;
+            gIo[base + 11] &= 0x7F;
         }
     }
 
@@ -814,7 +745,7 @@ namespace
     void OnDmaControlWrite(TInt aChannel)
     {
         const TInt base = 0xB0 + aChannel * 12;
-        const TBool enable = (gNgbaIo[base + 11] & 0x80) != 0;
+        const TBool enable = (gIo[base + 11] & 0x80) != 0;
 
         if (!enable)
         {
@@ -841,7 +772,7 @@ namespace
     void OnTimerControlWrite(TInt aTimer)
     {
         const TInt base = 0x100 + aTimer * 4;
-        const TBool enable = (gNgbaIo[base + 2] & 0x80) != 0;
+        const TBool enable = (gIo[base + 2] & 0x80) != 0;
 
         if (enable && !gTimerEnabled[aTimer])
         {
@@ -900,7 +831,7 @@ namespace
 
     TUint8 ReadMemoryByte(TUint32 aAddress)
     {
-        if (!gNgbaMemoryReady)
+        if (!gReady)
             return 0;
 
         if (aAddress < 0x00004000u)
@@ -934,6 +865,10 @@ namespace
 
             const TUint32 ioOffset = aAddress - KIoBase;
 
+            // Register suara dibaca dari APU.
+            if (ioOffset >= 0x60u && ioOffset < 0xA8u)
+                return NgbaApuRead8(ioOffset);
+
             // TMxCNT_L: baca nilai counter berjalan.
             if (ioOffset >= 0x100u && ioOffset < 0x110u &&
                 (ioOffset & 2u) == 0)
@@ -951,15 +886,7 @@ namespace
                 }
             }
 
-            if (ioOffset >= 0x84u && ioOffset <= 0xA7u)
-            {
-                TUint8 special;
-
-                if (NgbaApuReadSpecial(ioOffset, special))
-                    return special;
-            }
-
-            return gNgbaIo[ioOffset];
+            return gIo[ioOffset];
         }
 
         if (aAddress >= KPaletteBase &&
@@ -1015,7 +942,7 @@ namespace
         TUint8 aValue
     )
     {
-        if (!gNgbaMemoryReady)
+        if (!gReady)
             return;
 
         if (aAddress >= KEwramBase &&
@@ -1057,31 +984,28 @@ namespace
             if (ioOffset == 0x130u || ioOffset == 0x131u)
                 return;
 
-            // Register suara 0x060-0x0A7: WAVE RAM dan FIFO ditangani APU.
-            if (ioOffset >= 0x60u && ioOffset <= 0xA7u)
-            {
-                if (ioOffset < 0x90u)
-                    gNgbaIo[ioOffset] = aValue;
-
-                NgbaApuWrite(ioOffset, aValue);
-                return;
-            }
-
             // REG_IF: Write-1-to-Clear.
             if (ioOffset == 0x202u || ioOffset == 0x203u)
             {
-                gNgbaIo[ioOffset] &= static_cast<TUint8>(~aValue);
+                gIo[ioOffset] &= static_cast<TUint8>(~aValue);
                 return;
             }
 
-            gNgbaIo[ioOffset] = aValue;
+            // Register suara (PSG, Direct Sound, FIFO, wave RAM) -> APU.
+            if (ioOffset >= 0x60u && ioOffset < 0xA8u)
+            {
+                NgbaApuWrite8(ioOffset, aValue);
+                return;
+            }
+
+            gIo[ioOffset] = aValue;
 
             // HALTCNT: bit 7 = 0 -> Halt sampai ada IRQ.
             // (bit 7 = 1 adalah mode Stop; diabaikan.)
             if (ioOffset == 0x301u)
             {
                 if ((aValue & 0x80u) == 0)
-                    gNgbaHaltRequested = ETrue;
+                    gHaltRequest = ETrue;
 
                 return;
             }
@@ -1175,7 +1099,7 @@ TInt NgbaMemoryInit(
 
     FlushRomCache();
 
-    gNgbaMemoryReady = ETrue;
+    gReady = ETrue;
 
     return KErrNone;
 }
@@ -1185,74 +1109,59 @@ TInt NgbaMemoryInitFile(
     TInt aRomSize
 )
 {
-    MemoryDiag(_L("MEM INIT: ENTER"));
-
-    if (aRomSize <= 0 || aRomSize > 32 * 1024 * 1024)
-    {
-        MemoryDiag(_L("MEM INIT: INVALID ROM SIZE"));
+    if (aRomSize <= 0 ||
+        aRomSize > 32 * 1024 * 1024)
         return KErrArgument;
-    }
 
-    MemoryDiag(_L("MEM INIT: SHUTDOWN START"));
     NgbaMemoryShutdown();
-    MemoryDiag(_L("MEM INIT: SHUTDOWN OK"));
 
-    MemoryDiag(_L("MEM INIT: CLEAR START"));
     ClearMemory();
-    MemoryDiag(_L("MEM INIT: CLEAR OK"));
 
-    MemoryDiag(_L("MEM INIT: FS CONNECT START"));
     TInt error = gRomFs.Connect();
-    if (error != KErrNone)
-    {
-        MemoryDiag(_L("MEM INIT: FS CONNECT FAILED"));
-        return error;
-    }
-    MemoryDiag(_L("MEM INIT: FS CONNECT OK"));
 
-    MemoryDiag(_L("MEM INIT: FILE OPEN START"));
+    if (error != KErrNone)
+        return error;
+
     error = gRomFile.Open(
         gRomFs,
         aPath,
         EFileRead | EFileShareReadersOnly
     );
+
     if (error != KErrNone)
     {
-        MemoryDiag(_L("MEM INIT: FILE OPEN FAILED"));
         gRomFs.Close();
         return error;
     }
+
     gRomFileOpen = ETrue;
-    MemoryDiag(_L("MEM INIT: FILE OPEN OK"));
 
     TInt actualSize = 0;
-    MemoryDiag(_L("MEM INIT: FILE SIZE START"));
+
     error = gRomFile.Size(actualSize);
-    if (error != KErrNone || actualSize != aRomSize)
+
+    if (error != KErrNone ||
+        actualSize != aRomSize)
     {
-        MemoryDiag(_L("MEM INIT: FILE SIZE FAILED"));
         NgbaMemoryShutdown();
+
         if (error != KErrNone)
             return error;
+
         return KErrCorrupt;
     }
-    MemoryDiag(_L("MEM INIT: FILE SIZE OK"));
 
     gRom = NULL;
     gRomSize = aRomSize;
+
     FlushRomCache();
 
-    MemoryDiag(_L("MEM INIT: SAVE SCAN START"));
+    // Tipe save (SRAM/Flash/EEPROM) dideteksi dari ROM, lalu muat file .sav.
     DetectSaveType();
-    MemoryDiag(_L("MEM INIT: SAVE SCAN OK"));
-
     BuildSavePath(aPath);
-    MemoryDiag(_L("MEM INIT: SAVE PATH OK"));
     LoadSaveFile();
-    MemoryDiag(_L("MEM INIT: SAVE LOAD OK"));
 
-    gNgbaMemoryReady = ETrue;
-    MemoryDiag(_L("MEM INIT: READY"));
+    gReady = ETrue;
 
     return KErrNone;
 }
@@ -1270,7 +1179,7 @@ void NgbaMemoryFlushSave()
 
 void NgbaMemoryShutdown()
 {
-    gNgbaMemoryReady = EFalse;
+    gReady = EFalse;
 
     FlushSaveFile();
 
@@ -1290,7 +1199,7 @@ void NgbaMemoryShutdown()
 
 void NgbaMemoryRegisterRamReset(TUint32 aFlags)
 {
-    if (!gNgbaMemoryReady)
+    if (!gReady)
         return;
 
     if (aFlags & (1u << 0))
@@ -1314,28 +1223,25 @@ void NgbaMemoryRegisterRamReset(TUint32 aFlags)
     if (aFlags & (1u << 5))
     {
         Mem::FillZ(
-            &gNgbaIo[0x120],
+            &gIo[0x120],
             0x0C
         );
     }
 
     if (aFlags & (1u << 6))
     {
-        Mem::FillZ(
-            &gNgbaIo[0x060],
-            0x48
-        );
+        NgbaApuReset();
     }
 
     if (aFlags & (1u << 7))
     {
         Mem::FillZ(
-            &gNgbaIo[0x0A8],
+            &gIo[0x0A8],
             0x078
         );
 
         Mem::FillZ(
-            &gNgbaIo[0x134],
+            &gIo[0x134],
             0x2CC
         );
 
@@ -1348,7 +1254,7 @@ void NgbaMemoryRegisterRamReset(TUint32 aFlags)
             gTimerFrac[i] = 0;
         }
 
-        gNgbaHaltRequested = EFalse;
+        gHaltRequest = EFalse;
 
         // Register layar (ada di PPU): DISPCNT = forced blank, sisanya 0,
         // matriks affine BG2/BG3 = identitas (0x0100), seperti BIOS.
@@ -1381,18 +1287,16 @@ TUint16 NgbaMemoryRead16(TUint32 aAddress)
 {
     aAddress &= ~1u;
 
+    if (IsPpuIoAddress(aAddress))
+        return NgbaPpuReadIo16(aAddress);
+
     // Jalur cepat untuk RAM internal.
-    if (gNgbaMemoryReady)
+    if (gReady)
     {
         TUint32 o;
 
         switch (aAddress >> 24)
         {
-        case 0x04:
-            if (IsPpuIoAddress(aAddress))
-                return NgbaPpuReadIo16(aAddress);
-            break;
-
         case 0x02:
             o = aAddress & (KEwramSize - 1);
             return static_cast<TUint16>(gEwram[o] | (gEwram[o + 1] << 8));
@@ -1447,18 +1351,16 @@ TUint32 NgbaMemoryRead32(TUint32 aAddress)
 {
     aAddress &= ~3u;
 
+    if (IsPpuIoAddress(aAddress))
+        return NgbaPpuReadIo32(aAddress);
+
     // Jalur cepat untuk RAM internal.
-    if (gNgbaMemoryReady)
+    if (gReady)
     {
         TUint32 o;
 
         switch (aAddress >> 24)
         {
-        case 0x04:
-            if (IsPpuIoAddress(aAddress))
-                return NgbaPpuReadIo32(aAddress);
-            break;
-
         case 0x02:
             o = aAddress & (KEwramSize - 1);
             return static_cast<TUint32>(gEwram[o]) |
@@ -1576,25 +1478,29 @@ void NgbaMemoryWrite32(
     );
 }
 
+TBool NgbaMemoryReady()
+{
+    return gReady;
+}
 
 void NgbaMemoryRaiseIrq(TUint16 aFlag)
 {
-    if (!gNgbaMemoryReady)
+    if (!gReady)
         return;
 
     const TUint16 currentIf =
         static_cast<TUint16>(
-            gNgbaIo[0x202] |
-            (static_cast<TUint16>(gNgbaIo[0x203]) << 8)
+            gIo[0x202] |
+            (static_cast<TUint16>(gIo[0x203]) << 8)
         );
 
     const TUint16 updated =
         static_cast<TUint16>(currentIf | aFlag);
 
-    gNgbaIo[0x202] =
+    gIo[0x202] =
         static_cast<TUint8>(updated & 0xFFu);
 
-    gNgbaIo[0x203] =
+    gIo[0x203] =
         static_cast<TUint8>(updated >> 8);
 }
 
@@ -1608,15 +1514,21 @@ void NgbaMemorySetKeys(TUint16 aPressedMask)
     const TUint16 value =
         static_cast<TUint16>((~aPressedMask) & 0x03FFu);
 
-    gNgbaIo[0x130] = static_cast<TUint8>(value & 0xFFu);
-    gNgbaIo[0x131] = static_cast<TUint8>(value >> 8);
+    gIo[0x130] = static_cast<TUint8>(value & 0xFFu);
+    gIo[0x131] = static_cast<TUint8>(value >> 8);
 }
 
+TBool NgbaMemoryTakeHaltRequest()
+{
+    const TBool request = gHaltRequest;
+    gHaltRequest = EFalse;
+    return request;
+}
 
 // aTiming: 1 = VBlank, 2 = HBlank.
 void NgbaMemoryRunDma(TInt aTiming)
 {
-    if (!gNgbaMemoryReady)
+    if (!gReady)
         return;
 
     for (TInt i = 0; i < 4; ++i)
@@ -1631,119 +1543,18 @@ void NgbaMemoryRunDma(TInt aTiming)
     }
 }
 
-// Permintaan isi FIFO suara dari APU (aFifo 0 = A, 1 = B).
-void NgbaMemoryRunSoundDma(TInt aFifo)
-{
-    if (!gNgbaMemoryReady)
-        return;
-
-    for (TInt i = 1; i <= 2; ++i)
-    {
-        if (!gDmaEnabled[i])
-            continue;
-
-        const TInt timing = (IoU16(0xB0 + i * 12 + 10) >> 12) & 3;
-
-        if (timing == 3 &&
-            gDmaDst[i] == 0x040000A0u + static_cast<TUint32>(aFifo) * 4u)
-        {
-            RunDmaChannel(i);
-        }
-    }
-}
-
-namespace
-{
-    struct TApuEvent
-    {
-        TInt time;
-        TInt timer;
-    };
-
-    // Menjalankan APU sepanjang aCycles siklus dan memanggil
-    // NgbaApuTimerOverflow pada waktu yang tepat untuk timer 0/1.
-    void RunApuForChunk(TInt aCycles)
-    {
-        if ((gNgbaIo[0x84] & 0x80) == 0)
-        {
-            NgbaApuAdvance(aCycles);
-            return;
-        }
-
-        TApuEvent events[96];
-        TInt n = 0;
-
-        for (TInt t = 0; t < 2; ++t)
-        {
-            if (!gTimerEnabled[t])
-                continue;
-
-            const TInt base = 0x100 + t * 4;
-            const TUint16 control = IoU16(base + 2);
-
-            if (t > 0 && (control & 0x0004u) != 0)
-                continue;
-
-            const TInt div = KTimerDiv[control & 3u];
-            const TInt reload = IoU16(base);
-            const TInt ticksToOverflow = 0x10000 - static_cast<TInt>(gTimerCounter[t]);
-            const TInt period = (0x10000 - reload) * div;
-            TInt time =
-                (ticksToOverflow - 1) * div +
-                (div - static_cast<TInt>(gTimerFrac[t]));
-
-            while (time <= aCycles && n < 96)
-            {
-                events[n].time = time;
-                events[n].timer = t;
-                ++n;
-                time += period;
-            }
-        }
-
-        // Urutkan menurut waktu (jumlah kecil: insertion sort).
-        for (TInt i = 1; i < n; ++i)
-        {
-            const TApuEvent e = events[i];
-            TInt j = i - 1;
-
-            while (j >= 0 && events[j].time > e.time)
-            {
-                events[j + 1] = events[j];
-                --j;
-            }
-
-            events[j + 1] = e;
-        }
-
-        TInt now = 0;
-
-        for (TInt i = 0; i < n; ++i)
-        {
-            NgbaApuAdvance(events[i].time - now);
-            now = events[i].time;
-            NgbaApuTimerOverflow(events[i].timer);
-        }
-
-        NgbaApuAdvance(aCycles - now);
-    }
-}
-
 void NgbaMemoryTickTimers(TInt aCycles)
 {
-    if (!gNgbaMemoryReady || aCycles <= 0)
+    if (!gReady || aCycles <= 0)
         return;
 
-    // Suara memakai keadaan timer SEBELUM dimajukan.
-    RunApuForChunk(aCycles);
-
-    TBool overflowed = EFalse;
+    TInt overflowCount = 0;
 
     for (TInt i = 0; i < 4; ++i)
     {
         if (!gTimerEnabled[i])
         {
-            overflowed = EFalse;
+            overflowCount = 0;
             continue;
         }
 
@@ -1751,21 +1562,25 @@ void NgbaMemoryTickTimers(TInt aCycles)
         const TUint16 control = IoU16(base + 2);
 
         TUint32 ticks = 0;
+        TUint32 div = 1;
+        TUint32 fracBefore = 0;
+        const TBool cascade = (i > 0 && (control & 0x0004u) != 0);
 
-        if (i > 0 && (control & 0x0004u) != 0)
+        if (cascade)
         {
-            // Cascade: naik 1 setiap timer sebelumnya overflow.
-            ticks = overflowed ? 1u : 0u;
+            // Cascade: naik sebanyak overflow timer sebelumnya.
+            ticks = static_cast<TUint32>(overflowCount);
         }
         else
         {
-            const TUint32 div = static_cast<TUint32>(KTimerDiv[control & 3u]);
+            div = static_cast<TUint32>(KTimerDiv[control & 3u]);
+            fracBefore = gTimerFrac[i];
             gTimerFrac[i] += static_cast<TUint32>(aCycles);
             ticks = gTimerFrac[i] / div;
             gTimerFrac[i] -= ticks * div;
         }
 
-        overflowed = EFalse;
+        overflowCount = 0;
 
         if (ticks == 0)
             continue;
@@ -1776,16 +1591,114 @@ void NgbaMemoryTickTimers(TInt aCycles)
         {
             const TUint32 reload = IoU16(base);
             const TUint32 period = 0x10000u - reload;
+            const TUint32 over = counter - 0x10000u;
 
-            overflowed = ETrue;
+            // Jumlah overflow pada potongan waktu ini.
+            overflowCount = static_cast<TInt>(1u + over / period);
 
             if (control & 0x0040u)
                 NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (3 + i)));
 
-            counter = reload + ((counter - 0x10000u) % period);
+            // Timer 0/1 menggerakkan FIFO Direct Sound: beri tahu APU kapan
+            // (dalam siklus dari awal potongan) overflow terjadi.
+            if (i <= 1)
+            {
+                TInt firstCycle;
+                TInt periodCycles;
+
+                if (cascade)
+                {
+                    firstCycle = aCycles / 2;
+                    periodCycles = aCycles / (overflowCount + 1);
+                }
+                else
+                {
+                    const TUint32 firstTicks = 0x10000u - gTimerCounter[i];
+                    const TUint32 first = firstTicks * div;
+
+                    firstCycle = (first > fracBefore)
+                        ? static_cast<TInt>(first - fracBefore)
+                        : 0;
+                    periodCycles = static_cast<TInt>(period * div);
+                }
+
+                NgbaApuTimerOverflow(
+                    i, overflowCount, firstCycle, periodCycles
+                );
+            }
+
+            counter = reload + (over % period);
         }
 
         gTimerCounter[i] = counter;
     }
+
+    // Majukan APU setelah semua peristiwa timer diketahui.
+    NgbaApuAdvance(aCycles);
 }
 
+// Isi ulang FIFO Direct Sound dengan 4 word lewat DMA 1 (FIFO A) atau
+// DMA 2 (FIFO B) berjenis "special" (timing = 3).
+void NgbaMemoryRunFifoDma(TInt aFifo)
+{
+    if (!gReady || aFifo < 0 || aFifo > 1)
+        return;
+
+    const TUint32 fifoAddress = 0x040000A0u + static_cast<TUint32>(aFifo) * 4u;
+
+    for (TInt ch = 1; ch <= 2; ++ch)
+    {
+        if (!gDmaEnabled[ch])
+            continue;
+
+        const TInt base = 0xB0 + ch * 12;
+        const TUint16 ctrl = IoU16(base + 10);
+
+        if (((ctrl >> 12) & 3) != 3)
+            continue;
+
+        if ((gDmaDst[ch] & ~3u) != fifoAddress)
+            continue;
+
+        const TInt srcCtl = (ctrl >> 7) & 3;
+        TUint32 src = gDmaSrc[ch] & ~3u;
+
+        for (TInt n = 0; n < 4; ++n)
+        {
+            NgbaMemoryWrite32(fifoAddress, NgbaMemoryRead32(src));
+
+            if (srcCtl == 1)
+                src -= 4u;
+            else if (srcCtl != 2)
+                src += 4u;
+        }
+
+        gDmaSrc[ch] = src;
+
+        if (ctrl & (1u << 14))
+            NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (8 + ch)));
+
+        // DMA suara tanpa "repeat" hanya berjalan sekali.
+        if ((ctrl & (1u << 9)) == 0)
+        {
+            gDmaEnabled[ch] = EFalse;
+            gIo[base + 11] &= 0x7F;
+        }
+
+        return;
+    }
+}
+
+// IE & IF langsung dari register I/O (tanpa jalur baca per-byte).
+// Dipanggil pada setiap instruksi CPU, jadi harus murah.
+TUint16 NgbaMemoryPendingIrq()
+{
+    const TUint16 ie = static_cast<TUint16>(gIo[0x200] | (gIo[0x201] << 8));
+    const TUint16 irf = static_cast<TUint16>(gIo[0x202] | (gIo[0x203] << 8));
+    return static_cast<TUint16>(ie & irf);
+}
+
+TBool NgbaMemoryImeEnabled()
+{
+    return (gIo[0x208] & 1u) != 0;
+}
