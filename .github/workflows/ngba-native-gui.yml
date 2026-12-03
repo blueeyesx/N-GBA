@@ -17,7 +17,7 @@ on:
       - "src/gba_memory.h"
       - "src/gba_apu.cc"
       - "src/gba_apu.h"
-      - "src/gba_audio_out.cc"
+      - "src/audio_out.cc"
       - "src/gba_audio_out.h"
       - "src/gba_ppu.cc"
       - "src/gba_ppu.h"
@@ -97,7 +97,7 @@ jobs:
             src/gba_memory.h \
             src/gba_apu.cc \
             src/gba_apu.h \
-            src/gba_audio_out.cc \
+            src/audio_out.cc \
             src/gba_audio_out.h \
             src/gba_ppu.cc \
             src/gba_ppu.h \
@@ -263,7 +263,7 @@ jobs:
               src/arm7tdmi.cc
               src/gba_memory.cc
               src/gba_apu.cc
-              src/gba_audio_out.cc
+              src/audio_out.cc
               src/gba_ppu.cc
               src/gba_screen_view.cc
               src/cpu_selftest.cc
@@ -283,7 +283,7 @@ jobs:
 
           symbian_enable_native_leaves(
               ngba_native_gui
-              SOURCES src/gba_audio_out.cc
+              SOURCES src/audio_out.cc
           )
 
           target_compile_options(
