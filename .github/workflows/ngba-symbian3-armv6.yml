@@ -152,6 +152,19 @@ jobs:
             find "$api/epoc32/include" -maxdepth 5 -type f -iname '*gcce*' -print | head -100 | tee -a "$report"
             exit 1
           fi
+          echo '--- Resolve SDK private-header dependencies ---' | tee -a "$report"
+          private_header_dirs=()
+          while IFS= read -r header; do
+            private_header_dirs+=("$(dirname "$header")")
+            echo "PRIVATE_HEADER=$header" | tee -a "$report"
+          done < <(find "$payload" -type f -iname 'e32def_private.h' -print)
+          if test -f "$include/e32def.h"; then
+            sed -n '2688,2705p' "$include/e32def.h" | tee -a "$report"
+          fi
+          if test "${#private_header_dirs[@]}" -eq 0; then
+            echo 'WARNING: e32def_private.h is absent from the complete extracted SDK payload.' | tee -a "$report"
+            find "$payload" -type f -iname 'e32def*.h' -print | sort | head -100 | tee -a "$report"
+          fi
           mkdir -p "$work/ngba-objects"
           source_files=(
             src/main.cpp
@@ -176,7 +189,11 @@ jobs:
               compile_failed=1
               continue
             fi
-            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -include "$gcce_header" -I "$include" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            extra_include_args=()
+            for include_dir in "${private_header_dirs[@]}"; do
+              extra_include_args+=(-I "$include_dir")
+            done
+            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -include "$gcce_header" -I "$include" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               echo "COMPILE_PASS=$source" | tee -a "$report"
             else
