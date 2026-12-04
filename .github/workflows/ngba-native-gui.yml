@@ -1,4 +1,5 @@
 
+# Build target: Nokia E6 / Symbian Anna / ARMv6. Uses symbian-platform toolchain.
 name: N-GBA - Nokia E6 Native GUI
 
 on:
