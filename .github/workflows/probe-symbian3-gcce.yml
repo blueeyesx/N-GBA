@@ -46,6 +46,26 @@ jobs:
 
           $report.Add("=== SDK ZIP ===")
           $report.Add("ZIP size: $((Get-Item $zip).Length) bytes")
+
+          $report.Add("")
+          $report.Add("=== GCCE readme bundled at ZIP root ===")
+          $readmeOut = Join-Path $work "GCCE_readme.txt"
+          & $sevenZip e $zip "GCCE_readme.txt" "-o$work" -y | Out-Null
+          if (Test-Path $readmeOut) {
+            $report.AddRange([string[]](Get-Content $readmeOut))
+          } else {
+            $report.Add("GCCE_readme.txt could not be extracted.")
+          }
+
+          $data1 = Join-Path $work "data1.cab"
+          & $sevenZip e $zip "data1.cab" "-o$work" -y | Out-Null
+          if (Test-Path $data1) {
+            $report.Add("")
+            $report.Add("=== data1.cab format listing ===")
+            $data1Listing = & $sevenZip l $data1 2>&1
+            $report.Add("7-Zip data1.cab listing exit: $LASTEXITCODE")
+            $report.AddRange([string[]]$data1Listing)
+          }
           $zipListing = & $sevenZip l -slt $zip 2>&1
           $zipExit = $LASTEXITCODE
           $report.Add("7-Zip ZIP listing exit: $zipExit")
