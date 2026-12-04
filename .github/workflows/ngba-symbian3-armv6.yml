@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           payload="$SDK_PAYLOAD"
-          installer="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2008-q3-67.exe"
+          installer="$payload/CPP_Toolchain/epoc32/tools/distrib/symbian-adt-4.4-172-arm-none-symbianelf.exe"
           nested="$RUNNER_TEMP/gcce-installer-container"
           toolchain="$RUNNER_TEMP/gcce-toolchain-files"
           report="$RUNNER_TEMP/symbian3-gcce-toolchain-report.txt"
@@ -77,13 +77,13 @@ jobs:
           echo '=== EXTRACT INSTALLER CONTAINER ===' | tee "$report"
           7z x "$installer" "-o$nested" -y 2>&1 | tail -35 | tee -a "$report" || true
 
-          resource="$nested/InstallerData/Disk1/InstData/Resource1.zip"
-          execute="$nested/InstallerData/Execute.zip"
-          test -f "$resource"
+          resource="$(find "$nested" -type f -iname Resource1.zip -print -quit)"
+          execute="$(find "$nested" -type f -iname Execute.zip -print -quit)"
+          test -n "$resource"
           echo "RESOURCE1_SIZE=$(stat -c '%s' "$resource")" | tee -a "$report"
-          echo '=== RESOURCE1 ARCHIVE SUMMARY ===' | tee -a "$report"
+          echo '=== GCCE 4.4.1 RESOURCE ARCHIVE SUMMARY ===' | tee -a "$report"
           7z l "$resource" 2>&1 | tail -45 | tee -a "$report"
-          echo '=== EXTRACT RESOURCE1 TOOLCHAIN PAYLOAD ===' | tee -a "$report"
+          echo '=== EXTRACT GCCE 4.4.1 TOOLCHAIN PAYLOAD ===' | tee -a "$report"
           7z x "$resource" "-o$toolchain" -y 2>&1 | tail -45 | tee -a "$report"
 
           if test -f "$execute"; then
