@@ -151,6 +151,31 @@ jobs:
           } 2>&1 | tee -a "$report"
 
           echo | tee -a "$report"
+          echo '=== GCCE ASSEMBLER / BINUTILS DISCOVERY ===' | tee -a "$report"
+          echo '--- GCCE selected assembler ---' | tee -a "$report"
+          wine "$gxx" -print-prog-name=as 2>&1 | tee -a "$report" || true
+          echo '--- GCCE selected linker ---' | tee -a "$report"
+          wine "$gxx" -print-prog-name=ld 2>&1 | tee -a "$report" || true
+          echo '--- Symbian assembler and linker candidates in SDK + extracted installers ---' | tee -a "$report"
+          find "$payload" "$work" -type f \( \
+            -iname 'arm-none-symbianelf-as*' -o \
+            -iname 'arm-none-symbianelf-ld*' -o \
+            -iname 'arm-none-symbianelf-ar*' -o \
+            -iname 'arm-none-eabi-as*' -o \
+            -iname 'arm-none-eabi-ld*' -o \
+            -iname 'as.exe' -o -iname 'ld.exe' -o \
+            -iname 'as' -o -iname 'ld' \
+          \) -printf '%p (%s bytes)\\n' | sort | tee -a "$report"
+          echo '--- GCCE driver verbose object command (small standalone probe) ---' | tee -a "$report"
+          wine "$gxx" -v -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
+          if test -s "$work/smoke/ngba_probe.o"; then
+            file "$work/smoke/ngba_probe.o" | tee -a "$report"
+            objdump -f "$work/smoke/ngba_probe.o" 2>&1 | tee -a "$report"
+            echo 'GCCE_OBJECT_SMOKE_TEST=PASS' | tee -a "$report"
+          else
+            echo 'GCCE_OBJECT_SMOKE_TEST=FAIL' | tee -a "$report"
+          fi
+
           echo '=== N-GBA SYMBIAN SOURCE OBJECT TEST (GCCE ASSEMBLER) ===' | tee -a "$report"
           toolchain="$(find "$payload" -type d -name CPP_Toolchain -print -quit || true)"
           api="$(find "$payload" -type d -name CPP_API -print -quit || true)"
@@ -244,7 +269,7 @@ jobs:
           compile_failed=0
           for source in "${source_files[@]}"; do
             object="$work/ngba-objects/$(basename "${source%.*}").o"
-            echo "--- Compiling $source to ARMv6 assembly ---" | tee -a "$report"
+            echo "--- Compiling $source to ARMv6 object file ---" | tee -a "$report"
             if test ! -f "$source"; then
               echo "SOURCE_NOT_FOUND=$source" | tee -a "$report"
               compile_failed=1
