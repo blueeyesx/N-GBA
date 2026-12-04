@@ -25,7 +25,7 @@ jobs:
           }
           Get-Item $zip | Format-List FullName,Length
 
-      - name: Extract installer CAB and inventory toolchain
+      - name: Diagnose CAB and inventory toolchain
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -40,47 +40,70 @@ jobs:
           $work = "$env:RUNNER_TEMP\sdk-probe"
           $outer = "$work\outer"
           New-Item -ItemType Directory -Force -Path $outer | Out-Null
-          & $sevenZip x "$env:RUNNER_TEMP\symbian3-sdk.zip" "data2.cab" "-o$outer" -y
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract data2.cab from SDK ZIP." }
-
+          $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
           $cab = Join-Path $outer "data2.cab"
-          if (!(Test-Path $cab)) { throw "data2.cab was not found after extraction." }
+          $reportPath = "$env:RUNNER_TEMP\gcce-payload-report.txt"
+          $report = [System.Collections.Generic.List[string]]::new()
 
-          $listing = & $sevenZip l -slt $cab
-          if ($LASTEXITCODE -ne 0) { throw "Could not inspect data2.cab." }
+          $report.Add("=== SDK archive ===")
+          $report.Add("ZIP size: $((Get-Item $zip).Length) bytes")
 
-          $patterns = @(
-            "arm-none-symbianelf-g++.exe",
-            "arm-none-symbianelf-gcc.exe",
-            "arm-none-symbianelf-ld.exe",
-            "gcc.exe",
-            "g++.exe",
-            "sbs.bat",
-            "sbs.exe",
-            "gcce.xml",
-            "gcce_4_4_1_howto.txt",
-            "symbian-adt-4.4-172"
-          )
+          $extractOutput = & $sevenZip x $zip "data2.cab" "-o$outer" -y 2>&1
+          $extractExit = $LASTEXITCODE
+          $report.Add("")
+          $report.Add("=== Extract data2.cab ===")
+          $report.Add("7-Zip exit code: $extractExit")
+          $report.AddRange([string[]]$extractOutput)
+          if (!(Test-Path $cab)) {
+            $report.Add("ERROR: data2.cab was not found.")
+          } else {
+            $report.Add("CAB size: $((Get-Item $cab).Length) bytes")
 
-          $matches = foreach ($line in $listing) {
-            foreach ($pattern in $patterns) {
-              if ($line -match [regex]::Escape($pattern)) {
-                $line
-                break
+            $report.Add("")
+            $report.Add("=== 7-Zip CAB listing diagnostic ===")
+            $listing = & $sevenZip l -tCab -slt $cab 2>&1
+            $listExit = $LASTEXITCODE
+            $report.Add("7-Zip exit code: $listExit")
+            $report.AddRange([string[]]$listing)
+
+            $report.Add("")
+            $report.Add("=== Windows expand.exe CAB listing diagnostic ===")
+            $expandOutput = & "$env:SystemRoot\System32\expand.exe" -D $cab 2>&1
+            $expandExit = $LASTEXITCODE
+            $report.Add("expand.exe exit code: $expandExit")
+            $report.AddRange([string[]]$expandOutput)
+
+            $report.Add("")
+            $report.Add("=== GCCE / SBSv2 filename matches ===")
+            $patterns = @(
+              "arm-none-symbianelf-g++.exe",
+              "arm-none-symbianelf-gcc.exe",
+              "arm-none-symbianelf-ld.exe",
+              "gcc.exe",
+              "g++.exe",
+              "sbs.bat",
+              "sbs.exe",
+              "gcce.xml",
+              "gcce_4_4_1_howto.txt",
+              "symbian-adt-4.4-172"
+            )
+            $allOutput = @($listing) + @($expandOutput)
+            $matches = foreach ($line in $allOutput) {
+              foreach ($pattern in $patterns) {
+                if ([string]$line -match [regex]::Escape($pattern)) {
+                  [string]$line
+                  break
+                }
               }
             }
+            if ($matches) { $report.AddRange([string[]]$matches) }
+            else { $report.Add("No GCCE filename matches in listing output; CAB format/support may need another extractor.") }
           }
 
-          $report = @()
-          $report += "=== GCCE / SBSv2 payload matches ==="
-          if ($matches) { $report += $matches } else { $report += "No exact filename matches found; inspect full listing." }
-          $report += ""
-          $report += "=== CAB listing summary ==="
-          $report += ($listing | Select-Object -First 80)
-          $report | Set-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
-          Get-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
+          $report | Set-Content -Path $reportPath -Encoding UTF8
+          Get-Content $reportPath
 
-      - name: Upload SDK payload inventory
+      - name: Upload SDK payload inventory and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
