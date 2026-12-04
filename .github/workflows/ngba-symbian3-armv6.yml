@@ -62,44 +62,59 @@ jobs:
 
           echo "SDK_PAYLOAD=$payload" >> "$GITHUB_ENV"
 
-      - name: Inspect GCCE installer and SDK build tools
+      - name: Extract nested GCCE toolchain data
         shell: bash
         run: |
           set -euo pipefail
           payload="$SDK_PAYLOAD"
-          report="$RUNNER_TEMP/symbian3-gcce-toolchain-report.txt"
           installer="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2008-q3-67.exe"
-          legacy="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2005-q1c.exe"
-
+          nested="$RUNNER_TEMP/gcce-installer-container"
+          toolchain="$RUNNER_TEMP/gcce-toolchain-files"
+          report="$RUNNER_TEMP/symbian3-gcce-toolchain-report.txt"
+          mkdir -p "$nested" "$toolchain"
           test -f "$installer"
-          {
-            echo '=== GCCE INSTALLER FILES ==='
-            ls -lh "$installer" "$legacy"
-            echo
-            echo '=== GCCE 2008 INSTALLER TYPE ==='
-            file "$installer"
-            echo
-            echo '=== GCCE 2008 INSTALLER ARCHIVE CONTENTS ==='
-            7z l -slt "$installer" 2>&1 || true
-          } | tee "$report"
 
-          out="$RUNNER_TEMP/gcce-installer-extracted"
-          mkdir -p "$out"
-          7z x "$installer" "-o$out" -y || true
+          echo '=== EXTRACT INSTALLER CONTAINER ===' | tee "$report"
+          7z x "$installer" "-o$nested" -y 2>&1 | tail -35 | tee -a "$report" || true
+
+          resource="$nested/InstallerData/Disk1/InstData/Resource1.zip"
+          execute="$nested/InstallerData/Execute.zip"
+          test -f "$resource"
+          echo "RESOURCE1_SIZE=$(stat -c '%s' "$resource")" | tee -a "$report"
+          echo '=== RESOURCE1 ARCHIVE SUMMARY ===' | tee -a "$report"
+          7z l "$resource" 2>&1 | tail -45 | tee -a "$report"
+          echo '=== EXTRACT RESOURCE1 TOOLCHAIN PAYLOAD ===' | tee -a "$report"
+          7z x "$resource" "-o$toolchain" -y 2>&1 | tail -45 | tee -a "$report"
+
+          if test -f "$execute"; then
+            echo '=== EXECUTE ARCHIVE SUMMARY ===' | tee -a "$report"
+            7z l "$execute" 2>&1 | tail -35 | tee -a "$report"
+          fi
 
           {
             echo
-            echo '=== GCCE EXECUTABLE CANDIDATES ==='
-            find "$out" -type f \( -iname 'arm-none-symbianelf-gcc*' -o -iname 'arm-none-symbianelf-g++*' -o -iname 'arm-none-symbianelf-as*' -o -iname 'arm-none-symbianelf-ld*' -o -iname 'gcc.exe' -o -iname 'g++.exe' \) -printf '%p (%s bytes)\n' | head -300 || true
+            echo '=== ACTUAL GCCE EXECUTABLE CANDIDATES ==='
+            find "$toolchain" -type f \( -iname '*gcc*' -o -iname '*g++*' -o -iname '*symbianelf*' -o -iname 'as' -o -iname 'ld' \) -printf '%p (%s bytes)\n' | head -350 || true
             echo
-            echo '=== SBS AND SDK BUILD TOOL CANDIDATES ==='
-            find "$payload" -type f \( -iname 'sbs' -o -iname 'sbs.exe' -o -iname 'abld.bat' -o -iname 'bldmake.bat' -o -iname 'make.exe' -o -iname 'makesis.exe' -o -iname 'signsis.exe' -o -iname 'devices.exe' \) -printf '%p (%s bytes)\n' | head -300 || true
+            echo '=== GCCE TOOLCHAIN BIN DIRECTORIES ==='
+            find "$toolchain" -type d -iname bin -print | head -100 || true
             echo
-            echo '=== SDK BUILD CONFIGURATION ==='
-            find "$payload" -type f \( -iname 'gcce.xml' -o -iname '*.hrh' -o -iname '*.mmp' -o -iname 'bld.inf' \) -printf '%p\n' | head -300 || true
+            echo '=== SDK SBS / SIS TOOL CANDIDATES ==='
+            find "$payload" -type f \( -iname 'sbs' -o -iname 'sbs.exe' -o -iname 'abld.bat' -o -iname 'bldmake.bat' -o -iname 'makesis.exe' -o -iname 'signsis.exe' -o -iname 'devices.exe' \) -printf '%p (%s bytes)\n' | head -250 || true
+            echo
+            echo '=== GCCE SBS CONFIGURATION ==='
+            for f in "$payload/CPP_Toolchain/epoc32/tools/sbs/lib/config/gcce.xml" "$payload/CPP_Toolchain/epoc32/sbs_config/gcce.xml"; do
+              if test -f "$f"; then
+                echo "--- $f"
+                sed -n '1,220p' "$f"
+              fi
+            done
+            echo
+            echo '=== SDK BUILD ENVIRONMENT FILES ==='
+            find "$payload" -maxdepth 5 -type f \( -iname 'setenv*' -o -iname '*sbs*.cmd' -o -iname '*sbs*.bat' -o -iname 'epoc32.*' \) -printf '%p\n' | head -150 || true
           } | tee -a "$report"
 
-          echo "GCCE_REPORT=$report" >> "$GITHUB_ENV"
+          echo "GCCE_TOOLCHAIN_ROOT=$toolchain" >> "$GITHUB_ENV"
 
       - name: Upload Symbian^3 SDK and GCCE inspection report
         if: always()
