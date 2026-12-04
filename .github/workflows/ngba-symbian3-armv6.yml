@@ -128,6 +128,12 @@ jobs:
           test -f "$gxx"
           test -f "$cc1plus"
           bindir="$(dirname "$gxx")"
+          mingw_bindir="$payload/CPP_Toolchain/epoc32/tools/sbs/win32/mingw/bin"
+          test -x "$mingw_bindir/as.exe"
+          test -x "$mingw_bindir/ld.exe"
+          echo "SYMBIAN_BINUTILS=$mingw_bindir" | tee -a "$report"
+          wine "$mingw_bindir/as.exe" --version 2>&1 | head -5 | tee -a "$report"
+          wine "$mingw_bindir/ld.exe" --version 2>&1 | head -5 | tee -a "$report"
           mkdir -p "$work/smoke" "$RUNNER_TEMP/wine-prefix"
           cat > "$work/smoke/ngba_probe.cpp" <<'CPP'
           extern "C" int ngba_armv6_probe(int a, int b) {
@@ -177,7 +183,7 @@ jobs:
           find "$gcce_root" -type f \( -iname 'as*' -o -iname 'collect2*' -o -iname 'ld*' \) -printf '%p (%s bytes)\\n' | sort | tee -a "$report"
           wine "$gxx" -print-search-dirs 2>&1 | tee -a "$report" || true
           echo '--- GCCE driver verbose object command (small standalone probe) ---' | tee -a "$report"
-          wine "$gxx" -v -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
+          wine "$gxx" -v -B "$mingw_bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
           if test -s "$work/smoke/ngba_probe.o"; then
             file "$work/smoke/ngba_probe.o" | tee -a "$report"
             objdump -f "$work/smoke/ngba_probe.o" 2>&1 | tee -a "$report"
@@ -289,7 +295,7 @@ jobs:
             for include_dir in "${private_header_dirs[@]}"; do
               extra_include_args+=(-I "$include_dir")
             done
-            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if wine "$gxx" -B "$mingw_bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               file "$object" | tee -a "$report"
               objdump -f "$object" 2>&1 | tee -a "$report"
