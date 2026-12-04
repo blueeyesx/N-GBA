@@ -1,0 +1,84 @@
+name: Test Original Symbian3 SDK Archive
+
+on:
+  push:
+    branches:
+      - test-symbian3-sdk
+    paths:
+      - ".github/workflows/test-symbian3-sdk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download SDK release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
+          curl -fL --retry 3 "$URL" -o "$RUNNER_TEMP/symbian3-sdk.zip"
+          test -s "$RUNNER_TEMP/symbian3-sdk.zip"
+          ls -lh "$RUNNER_TEMP/symbian3-sdk.zip"
+          file "$RUNNER_TEMP/symbian3-sdk.zip"
+
+      - name: Inspect SDK archive structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/symbian3-sdk.zip" <<'PY'
+          import sys, zipfile, collections
+
+          archive = sys.argv[1]
+          with zipfile.ZipFile(archive) as z:
+              entries = z.infolist()
+              names = [e.filename.replace("\\", "/") for e in entries]
+              print("ENTRY_COUNT:", len(entries))
+              print("TOTAL_UNCOMPRESSED_BYTES:", sum(e.file_size for e in entries))
+
+              roots = collections.Counter(
+                  (n.split("/", 1)[0] if "/" in n else n)
+                  for n in names if n
+              )
+              print("\nTOP_LEVEL_ENTRIES:")
+              for name, count in roots.most_common(60):
+                  print(f"{name} ({count} entries)")
+
+              patterns = (
+                  "epoc32/include/",
+                  "epoc32/release/gcce/",
+                  "epoc32/tools/",
+                  "gcce",
+                  "arm-none-symbianelf",
+                  "setup.exe",
+                  ".exe",
+                  ".msi",
+                  "bldmake",
+                  "abld",
+                  "devices.xml",
+              )
+              print("\nRELEVANT_MATCHES:")
+              found = []
+              for n in names:
+                  low = n.lower()
+                  if any(p in low for p in patterns):
+                      found.append(n)
+              for n in found[:250]:
+                  print(n)
+              if len(found) > 250:
+                  print(f"... {len(found)-250} more matches")
+
+              has_headers = any("epoc32/include/" in n.lower() for n in names)
+              has_gcce_libs = any("epoc32/release/gcce/" in n.lower() for n in names)
+              has_setup = any(n.lower().endswith((".exe", ".msi")) for n in names)
+              print("\nSUMMARY:")
+              print("SYMBIAN_HEADERS_PRESENT:", has_headers)
+              print("GCCE_RELEASE_TREE_PRESENT:", has_gcce_libs)
+              print("WINDOWS_INSTALLER_PRESENT:", has_setup)
+              if not (has_headers or has_gcce_libs or has_setup):
+                  raise SystemExit("Archive structure did not match an expected Symbian SDK layout.")
+          PY
