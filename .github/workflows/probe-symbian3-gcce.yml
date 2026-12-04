@@ -31,7 +31,7 @@ jobs:
           test "$(stat -c%s "$RUNNER_TEMP/symbian3-sdk.zip")" -gt 800000000
           ls -lh "$RUNNER_TEMP/symbian3-sdk.zip"
 
-      - name: Inventory outer installer and probe embedded CAB
+      - name: Inspect GCCE readme, compiler folders and all CAB payloads
         shell: bash
         run: |
           set -uo pipefail
@@ -39,59 +39,60 @@ jobs:
           mkdir -p "$work/outer" "$work/cab-extracted"
           report="$RUNNER_TEMP/gcce-payload-report.txt"
 
+          7z x "$RUNNER_TEMP/symbian3-sdk.zip" -o"$work/outer" -y > "$RUNNER_TEMP/outer-extract.log" 2>&1 || true
+
           {
-            echo "=== OUTER SDK ZIP CONTENTS ==="
-            7z l -slt "$RUNNER_TEMP/symbian3-sdk.zip"
+            echo "=== OUTER ZIP TOP-LEVEL FILES ==="
+            find "$work/outer" -maxdepth 3 -type f -printf '%P (%s bytes)\n' | sort
+            echo
+            echo "=== GCCE README CONTENT ==="
+            readme="$(find "$work/outer" -type f -iname 'GCCE_readme.txt' -print -quit)"
+            if [ -n "$readme" ]; then
+              echo "README_PATH=$readme"
+              cat "$readme"
+            else
+              echo "GCCE_readme.txt not found"
+            fi
+            echo
+            echo "=== TOOLCHAIN / COMPILER DIRECTORY NAMES ==="
+            find "$work/outer" -type d | grep -Ei 'toolchain|gcce|gcc|arm|symbian' | head -300 || true
+            echo
+            echo "=== ALL CAB FILES ==="
+            find "$work/outer" -type f -iname '*.cab' -printf '%p (%s bytes)\n' | sort
           } > "$report" 2>&1
 
-          7z x "$RUNNER_TEMP/symbian3-sdk.zip" -o"$work/outer" -y > "$RUNNER_TEMP/outer-extract.log" 2>&1
-          echo >> "$report"
-          echo "=== EXTRACTED INSTALLER FILES ===" >> "$report"
-          find "$work/outer" -maxdepth 3 -type f -printf '%P (%s bytes)\n' | sort >> "$report"
-
-          cab="$work/outer/data2.cab"
-          if [ -s "$cab" ]; then
+          while IFS= read -r cab; do
+            [ -n "$cab" ] || continue
+            tag="$(basename "$cab" | tr -cd '[:alnum:]_.-')"
+            out="$work/cab-extracted/$tag"
+            mkdir -p "$out"
             {
               echo
-              echo "=== DATA2.CAB FILE IDENTIFICATION ==="
+              echo "=== CAB: $cab ==="
               file "$cab"
-              ls -lh "$cab"
-              echo
-              echo "=== 7-ZIP CAB LISTING ATTEMPT ==="
+              echo "--- 7z listing ---"
               7z l -slt "$cab"
+              echo "--- 7z extraction ---"
+              7z x "$cab" -o"$out" -y
+              echo "--- cabextract ---"
+              cabextract -d "$out" "$cab"
+              echo "--- unshield listing ---"
+              unshield l "$cab"
             } >> "$report" 2>&1 || true
+          done < <(find "$work/outer" -type f -iname '*.cab' | sort)
 
-            echo >> "$report"
-            echo "=== 7-ZIP CAB EXTRACTION ATTEMPT ===" >> "$report"
-            7z x "$cab" -o"$work/cab-extracted" -y >> "$report" 2>&1 || true
+          {
+            echo
+            echo "=== GCCE / ARM / SBS FILE MATCHES ==="
+            find "$work" -type f | grep -Ei 'gcc|g\+\+|gcce|arm-none-symbian|sbs|symbian-adt|eabi' | head -1000 || true
+            echo
+            echo "=== TOTAL FILES ==="
+            find "$work" -type f | wc -l
+            echo
+            echo "=== TOTAL SIZE ==="
+            du -sh "$work"
+          } >> "$report"
 
-            echo >> "$report"
-            echo "=== CABEXTRACT ATTEMPT ===" >> "$report"
-            cabextract -d "$work/cab-extracted" "$cab" >> "$report" 2>&1 || true
-
-            echo >> "$report"
-            echo "=== UNSHIELD LIST ATTEMPT ===" >> "$report"
-            unshield l "$cab" >> "$report" 2>&1 || true
-          else
-            echo "data2.cab not found in outer ZIP." >> "$report"
-          fi
-
-          echo >> "$report"
-          echo "=== GCCE / ARM / SBS MATCHES FROM ALL EXTRACTED FILES ===" >> "$report"
-          while IFS= read -r path; do
-            name="${path##*/}"
-            lower="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
-            case "$lower" in
-              *gcc*|*g++*|*arm-none-symbian*|*gcce*|*sbs*|*symbian-adt*) printf '%s\n' "$path" ;;
-            esac
-          done < <(find "$work" -type f | sort) >> "$report"
-
-          echo >> "$report"
-          echo "=== TOTAL EXTRACTED FILES ===" >> "$report"
-          find "$work" -type f | wc -l >> "$report"
-          echo >> "$report"
-          echo "=== TOTAL EXTRACTED SIZE ===" >> "$report"
-          du -sh "$work" >> "$report"
           cat "$report"
 
       - name: Upload SDK inspection report
