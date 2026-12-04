@@ -165,6 +165,16 @@ jobs:
             echo 'WARNING: e32def_private.h is absent from the complete extracted SDK payload.' | tee -a "$report"
             find "$payload" -type f -iname 'e32def*.h' -print | sort | head -100 | tee -a "$report"
           fi
+          private_header="$(find "$payload" -type f -iname 'e32def_private.h' -print -quit)"
+          echo "E32DEF_PRIVATE_HEADER=$private_header" | tee -a "$report"
+          if test -z "$private_header"; then
+            echo 'ERROR: e32def_private.h is absent from the extracted SDK payload.' | tee -a "$report"
+            echo '--- Available e32def headers ---' | tee -a "$report"
+            find "$payload" -type f -iname 'e32def*.h' -print | sort | tee -a "$report"
+            exit 1
+          fi
+          private_include="$(dirname "$private_header")"
+          echo "PRIVATE_INCLUDE=$private_include" | tee -a "$report"
           mkdir -p "$work/ngba-objects"
           source_files=(
             src/main.cpp
