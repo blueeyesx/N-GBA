@@ -116,9 +116,17 @@ jobs:
           done < <(find "$payload" -type f \( -iname '*arm-none-symbianelf*.exe' -o -iname '*symbian-adt*.exe' \) | sort)
 
           echo | tee -a "$report"
-          echo '=== GCCE 4.4.1 ARMv6 COMPILER SMOKE TEST ===' | tee -a "$report"
-          gxx="$(find "$work/installer-3/toolchain" -type f -iname '*g++.exe' -print -quit)"
-          test -n "$gxx"
+          echo '=== NORMALIZE GCCE 4.4.1 INSTALL TREE ===' | tee -a "$report"
+          installer_root="$(find "$work/installer-3/toolchain" -type d -name ia_application_files -print -quit)"
+          test -n "$installer_root"
+          gcce_root="$work/gcce441"
+          mkdir -p "$gcce_root"
+          cp -a "$installer_root/." "$gcce_root/"
+          gxx="$gcce_root/bin/arm-none-symbianelf-g++.exe"
+          cc1plus="$gcce_root/libexec/gcc/arm-none-symbianelf/4.4.1/cc1plus.exe"
+          echo "GCCE_ROOT=$gcce_root" | tee -a "$report"
+          test -f "$gxx"
+          test -f "$cc1plus"
           bindir="$(dirname "$gxx")"
           mkdir -p "$work/smoke" "$RUNNER_TEMP/wine-prefix"
           cat > "$work/smoke/ngba_probe.cpp" <<'CPP'
@@ -131,6 +139,8 @@ jobs:
           export PATH="$bindir:$PATH"
           {
             echo "GXX=$gxx"
+            echo "CC1PLUS=$cc1plus"
+            echo "GCCE_ROOT=$gcce_root"
             wine "$gxx" --version
             echo '--- Compile C++ source to ARMv6 assembly ---'
             wine "$gxx" -v -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.s" "$work/smoke/ngba_probe.cpp"
@@ -155,6 +165,20 @@ jobs:
           fi
           include="$(dirname "$(dirname "$gcce_header")")"
           echo "EPOC_INCLUDE=$include" | tee -a "$report"
+          echo '--- Discover Symbian and GCCE system include directories ---' | tee -a "$report"
+          system_include_args=()
+          while IFS= read -r header; do
+            dir="$(dirname "$header")"
+            system_include_args+=(-I "$dir")
+            echo "SYSTEM_HEADER_DIR=$dir" | tee -a "$report"
+          done < <(find "$payload" "$gcce_root" -type f \( -name string.h -o -name stdint.h -o -name stddef.h \) -print | sort -u)
+          bitgdi_header="$(find "$payload" -type f -iname bitgcextradata.h -print -quit || true)"
+          if test -n "$bitgdi_header"; then
+            echo "BITGDI_HEADER=$bitgdi_header" | tee -a "$report"
+            system_include_args+=(-I "$(dirname "$(dirname "$bitgdi_header")")")
+          else
+            echo 'SDK_HEADER_MISSING=bitgdi/bitgcextradata.h' | tee -a "$report"
+          fi
           echo '--- Resolve SDK private-header dependencies ---' | tee -a "$report"
           private_header_dirs=()
           while IFS= read -r header; do
@@ -206,7 +230,7 @@ jobs:
             for include_dir in "${private_header_dirs[@]}"; do
               extra_include_args+=(-I "$include_dir")
             done
-            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -include "$gcce_header" -I "$include" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               echo "COMPILE_PASS=$source" | tee -a "$report"
             else
