@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   probe:
-    name: Inspect InstallShield payload for GCCE 4.4.1
+    name: Inspect GCCE 2008 installer payload
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -21,50 +21,55 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y unshield p7zip-full
 
-      - name: Download and inspect Symbian SDK payload
+      - name: Extract and inspect GCCE installer
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           url='https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
-          root="$RUNNER_TEMP/sdk-probe"
+          root="$RUNNER_TEMP/gcce-probe"
           outer="$root/outer"
-          extracted="$root/installshield"
+          payload="$root/payload"
+          installer_out="$root/installer"
           report="$RUNNER_TEMP/gcce-installer-report.txt"
-          mkdir -p "$outer" "$extracted"
+          mkdir -p "$outer" "$payload" "$installer_out"
           : > "$report"
 
           echo '=== DOWNLOAD SDK ===' | tee -a "$report"
-          curl -fL "$url" -o "$RUNNER_TEMP/symbian3-sdk.zip"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/symbian3-sdk.zip"
           stat -c 'SDK_SIZE=%s' "$RUNNER_TEMP/symbian3-sdk.zip" | tee -a "$report"
+          7z x "$RUNNER_TEMP/symbian3-sdk.zip" "-o$outer" -y >/dev/null
 
-          echo '=== EXTRACT OUTER ZIP ===' | tee -a "$report"
-          7z x "$RUNNER_TEMP/symbian3-sdk.zip" "-o$outer" -y 2>&1 | tee -a "$report"
-          mapfile -t cabs < <(find "$outer" -type f -iname '*.cab' | sort)
-          printf 'CAB_COUNT=%s\n' "${#cabs[@]}" | tee -a "$report"
+          cab="$outer/data1.cab"
+          test -f "$cab"
+          echo '=== EXTRACT INSTALLSHIELD DATA1 ===' | tee -a "$report"
+          file "$cab" | tee -a "$report"
+          unshield x -d "$payload" "$cab" >/dev/null 2>&1
 
-          for cab in "${cabs[@]}"; do
-            echo "=== CAB FILE: $cab ===" | tee -a "$report"
-            file "$cab" | tee -a "$report"
-            echo '--- InstallShield listing ---' | tee -a "$report"
-            unshield l "$cab" 2>&1 | tee -a "$report" || true
-            dest="$extracted/$(basename "$cab" .cab)"
-            mkdir -p "$dest"
-            echo '--- InstallShield extraction ---' | tee -a "$report"
-            unshield x -d "$dest" "$cab" 2>&1 | tee -a "$report" || true
-            echo '--- 7-Zip archive listing ---' | tee -a "$report"
-            7z l -slt "$cab" 2>&1 | tee -a "$report" || true
-          done
+          readme="$payload/Doc_required/GCCE_readme.txt"
+          if test -f "$readme"; then
+            echo '=== GCCE README ===' | tee -a "$report"
+            cat "$readme" | tee -a "$report"
+          fi
 
-          echo '=== SEARCH EXTRACTED FILES ===' | tee -a "$report"
-          find "$extracted" -type f -printf '%p (%s bytes)\n' | tee -a "$report" | head -n 500
-          echo '=== GCCE / ARM TOOLCHAIN CANDIDATES ===' | tee -a "$report"
-          find "$extracted" -type f | grep -Ei 'gcce|arm-none-symbianelf|symbian.*toolchain|gcc.*\.exe$' | tee -a "$report" || true
+          installer="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2008-q3-67.exe"
+          legacy="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2005-q1c.exe"
+          test -f "$installer"
+          echo '=== INSTALLER FILES ===' | tee -a "$report"
+          ls -lh "$installer" "$legacy" | tee -a "$report"
 
-          echo '=== POSSIBLE INSTALLER ARCHIVES ===' | tee -a "$report"
-          find "$extracted" -type f \( -iname '*.exe' -o -iname '*.msi' -o -iname '*.zip' -o -iname '*.7z' -o -iname '*.tar*' \) -printf '%p (%s bytes)\n' | tee -a "$report" || true
+          echo '=== 2008 INSTALLER FORMAT ===' | tee -a "$report"
+          file "$installer" | tee -a "$report"
+          7z l -slt "$installer" 2>&1 | grep -E '^(Path =|Type =|Physical Size =|Method =|Headers Size =|Offset =|WARNINGS:|ERRORS:|Everything is Ok)' | head -80 | tee -a "$report" || true
 
-          echo '=== REPORT COMPLETE ==='
-          cat "$report"
+          echo '=== EXTRACT 2008 INSTALLER ===' | tee -a "$report"
+          7z x "$installer" "-o$installer_out" -y 2>&1 | tail -40 | tee -a "$report" || true
+
+          echo '=== COMPILER CANDIDATES ===' | tee -a "$report"
+          find "$installer_out" -type f \( -iname '*gcc*' -o -iname '*g++*' -o -iname '*symbianelf*' -o -iname 'as' -o -iname 'ld' \) -printf '%p (%s bytes)\n' | head -200 | tee -a "$report" || true
+
+          echo '=== EXECUTABLE / TOOLCHAIN DIRECTORIES ===' | tee -a "$report"
+          find "$installer_out" -type d \( -iname 'bin' -o -iname '*symbian*' \) -print | head -100 | tee -a "$report" || true
+          echo '=== REPORT COMPLETE ===' | tee -a "$report"
 
       - name: Upload GCCE installer report
         if: always()
