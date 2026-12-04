@@ -1,509 +1,98 @@
-
-# Build target: Symbian^3-compatible EKA2 / ARMv6 using the hpnkv release SDK.
-name: N-GBA - Symbian^3 SDK Release ARMv6
+# Probe the original Nokia Symbian^3 SDK v1.0 archive before selecting its compiler/build procedure.
+name: N-GBA - Symbian^3 SDK v1.0 Probe
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - "src/app.cc"
-      - "src/window_server.cc"
-      - "src/window_server.h"
-      - "src/rom_loader.cc"
-      - "src/rom_loader.h"
-      - "src/arm7tdmi.cc"
-      - "src/arm7tdmi.h"
-      - "src/gba_memory.cc"
-      - "src/gba_memory.h"
-      - "src/gba_audio.cc"
-      - "src/gba_audio.h"
-      - "src/gba_audio_output.cc"
-      - "src/gba_audio_output.h"
-      - "src/gba_ppu.cc"
-      - "src/gba_ppu.h"
-      - "src/gba_screen_view.cc"
-      - "src/gba_screen_view.h"
-      - "src/cpu_selftest.cc"
-      - "src/cpu_selftest.h"
-      - "src/main.cpp"
-      - "CMakeLists.txt"
-      - "symbian.toml"
       - ".github/workflows/ngba-symbian3-armv6.yml"
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build N-GBA - Symbian^3 ARMv6
-    runs-on: ubuntu-24.04
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: Symbian3-ARMv6
-            architecture: armv6
-            legacy: false
+  sdk-probe:
+    name: Inspect Symbian^3 SDK v1.0 (March 2011)
+    runs-on: windows-2022
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout repository
+      - name: Checkout N-GBA
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install symbian-platform
-        shell: bash
+      - name: Download and verify the exact SDK release asset
+        shell: pwsh
         run: |
-          set -e
-          python -m pip install --upgrade pip
-          python -m pip install symbian-platform==0.3.0
-          symbian doctor
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
+          $archive = Join-Path $env:RUNNER_TEMP "Symbian_3_SDK_v1_0_en.zip"
+          $expected = "8838d687f0f80146338ca851185bb94700200be3bd32127b074201c76824b1d3"
 
-      - name: Download Symbian SDK
-        shell: bash
-        run: |
-          set -e
-          curl -fL --retry 3 \
-            "https://github.com/hpnkv/symbian-platform/releases/download/v0.3.0/symbian-sdk-0.3.0-linux-x86_64.tar.gz" \
-            -o "$RUNNER_TEMP/symbian-sdk.tar.gz"
-          test -s "$RUNNER_TEMP/symbian-sdk.tar.gz"
-
-      - name: Install Symbian SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/dev"
-          symbian sdk install "$HOME/dev/symbian-sdk" \
-            --archive "$RUNNER_TEMP/symbian-sdk.tar.gz"
-          symbian toolchain probe
-
-      - name: Validate source files
-        shell: bash
-        run: |
-          set -e
-
-          for file in \
-            src/app.cc \
-            src/window_server.cc \
-            src/window_server.h \
-            src/rom_loader.cc \
-            src/rom_loader.h \
-            src/arm7tdmi.cc \
-            src/arm7tdmi.h \
-            src/gba_memory.cc \
-            src/gba_memory.h \
-            src/gba_audio.cc \
-            src/gba_audio.h \
-            src/gba_audio_output.cc \
-            src/gba_audio_output.h \
-            src/gba_ppu.cc \
-            src/gba_ppu.h \
-            src/gba_screen_view.h \
-            src/gba_screen_view.cc \
-            src/cpu_selftest.cc \
-            src/cpu_selftest.h \
-            symbian.toml
-          do
-            test -s "$file" || {
-              echo "ERROR: Missing $file"
-              exit 1
-            }
-          done
-
-          echo "All source files are present."
-
-      - name: Initialize Symbian project
-        shell: bash
-        run: |
-          set -e
-
-          PROJECT="$RUNNER_TEMP/ngba_native_gui"
-
-          symbian init "$PROJECT" \
-            --name ngba_native_gui \
-            --architecture "${{ matrix.architecture }}" \
-            --non-interactive
-
-          test -d "$PROJECT"
-          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
-
-      - name: Install N-GBA sources
-        shell: bash
-        run: |
-          set -e
-
-          mkdir -p "$PROJECT/src"
-
-          cp src/app.cc "$PROJECT/app.cc"
-
-          cp src/window_server.cc \
-            "$PROJECT/src/window_server.cc"
-
-          cp src/window_server.h \
-            "$PROJECT/window_server.h"
-
-          cp src/window_server.h \
-            "$PROJECT/src/window_server.h"
-
-          cp src/rom_loader.h \
-            "$PROJECT/src/rom_loader.h"
-
-          cp src/rom_loader.cc \
-            "$PROJECT/src/rom_loader.cc"
-
-          cp src/arm7tdmi.h \
-            "$PROJECT/src/arm7tdmi.h"
-
-          cp src/arm7tdmi.cc \
-            "$PROJECT/src/arm7tdmi.cc"
-
-          cp src/gba_memory.h \
-            "$PROJECT/src/gba_memory.h"
-
-          cp src/gba_memory.cc \
-            "$PROJECT/src/gba_memory.cc"
-
-          cp src/gba_audio.h \
-            "$PROJECT/src/gba_audio.h"
-
-          cp src/gba_audio.h \
-            "$PROJECT/gba_audio.h"
-
-          cp src/gba_audio.cc \
-            "$PROJECT/src/gba_audio.cc"
-
-          cp src/gba_audio_output.h \
-            "$PROJECT/src/gba_audio_output.h"
-
-          cp src/gba_audio_output.h \
-            "$PROJECT/gba_audio_output.h"
-
-          cp src/gba_audio_output.cc \
-            "$PROJECT/src/gba_audio_output.cc"
-
-          cp src/gba_ppu.h \
-            "$PROJECT/src/gba_ppu.h"
-
-          cp src/gba_ppu.cc \
-            "$PROJECT/src/gba_ppu.cc"
-
-          cp src/gba_screen_view.h \
-            "$PROJECT/src/gba_screen_view.h"
-
-          cp src/gba_screen_view.cc \
-            "$PROJECT/src/gba_screen_view.cc"
-
-          cp src/cpu_selftest.h \
-            "$PROJECT/src/cpu_selftest.h"
-
-          cp src/cpu_selftest.cc \
-            "$PROJECT/src/cpu_selftest.cc"
-
-          rm -f "$PROJECT/src/app.cc"
-          rm -f "$PROJECT/src/main.cpp"
-
-          echo "All N-GBA sources installed."
-
-      - name: Remove unsupported TRAPD implementation
-        shell: bash
-        run: |
-          set -e
-
-          python - "$PROJECT/src/window_server.cc" <<'PY'
-          import pathlib
-          import sys
-
-          path = pathlib.Path(sys.argv[1])
-          content = path.read_text()
-
-          marker = "int GuiWindowServerMain()"
-
-          if content.count(marker) != 1:
-              raise SystemExit(
-                  "ERROR: GuiWindowServerMain() not found exactly once."
-              )
-
-          prefix = content.split(marker, 1)[0]
-
-          replacement = """int GuiWindowServerMain() {
-              return RunWindowServer();
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if (!(Test-Path $archive) -or (Get-Item $archive).Length -lt 800MB) {
+            throw "SDK archive is missing or unexpectedly small."
           }
-          """
 
-          path.write_text(prefix + replacement)
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          Write-Host "SDK archive: $archive"
+          Write-Host "Size bytes: $((Get-Item $archive).Length)"
+          Write-Host "SHA256: $actual"
+          if ($actual -ne $expected) {
+            throw "SDK SHA256 does not match the published Release asset."
+          }
 
-          print("Patched GuiWindowServerMain().")
-          PY
+          "SDK_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-          if grep -nE 'TRAPD|CTrapCleanup|TTrap' \
-            "$PROJECT/src/window_server.cc"; then
-            echo "ERROR: Unsupported trap implementation remains."
-            exit 1
-          fi
-
-          echo "TRAPD removal verified."
-
-      - name: Configure CMake
-        shell: bash
+      - name: List SDK archive contents
+        shell: pwsh
         run: |
-          set -e
+          $ErrorActionPreference = "Stop"
+          $listing = Join-Path $env:RUNNER_TEMP "symbian3-sdk-archive-list.txt"
+          7z l -slt "$env:SDK_ARCHIVE" | Out-File -FilePath $listing -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "Could not read SDK ZIP directory." }
+          Get-Content $listing -TotalCount 180
+          "SDK_LISTING=$listing" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-          cat > "$PROJECT/CMakeLists.txt" <<'CMAKE'
-          cmake_minimum_required(VERSION 3.28)
+      - name: Extract SDK and identify build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "symbian3-sdk-extracted"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          7z x "$env:SDK_ARCHIVE" "-o$root" -y | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "SDK extraction failed." }
 
-          project(ngba_native_gui LANGUAGES CXX ASM)
-
-          include(SymbianApp)
-
-          symbian_add_executable(
-              ngba_native_gui
-              app.cc
-              src/window_server.cc
-              src/rom_loader.cc
-              src/arm7tdmi.cc
-              src/gba_memory.cc
-              src/gba_audio.cc
-              src/gba_audio_output.cc
-              src/gba_ppu.cc
-              src/gba_screen_view.cc
-              src/cpu_selftest.cc
+          $inventory = Join-Path $env:RUNNER_TEMP "symbian3-sdk-tool-inventory.txt"
+          $patterns = @(
+            "setup.exe", "devices.exe", "bldmake.bat", "abld.bat",
+            "sbs.bat", "sbs.exe", "make.exe", "gcc.exe", "arm-none-symbianelf-g++.exe",
+            "arm-none-symbianelf-gcc.exe", "epoc32\tools\mifconv.exe",
+            "epoc32\release\winscw", "epoc32\release\gcce"
           )
 
-          target_link_libraries(
-              ngba_native_gui
-              PRIVATE
-              Symbian::Stackless
-              Symbian::WindowServer
-              Symbian::Gdi
-              Symbian::BitmapGdi
-              Symbian::FontStore
-              Symbian::FileServer
-              Symbian::AudioStream
-          )
+          "Extracted root: $root" | Set-Content $inventory
+          "Top-level entries:" | Add-Content $inventory
+          Get-ChildItem $root -Force | Select-Object Mode,Length,Name |
+            Format-Table -AutoSize | Out-String | Add-Content $inventory
 
-          symbian_enable_native_leaves(
-              ngba_native_gui
-              SOURCES src/gba_audio_output.cc
-          )
+          "Build/install candidates:" | Add-Content $inventory
+          foreach ($pattern in $patterns) {
+            Get-ChildItem $root -Recurse -Force -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match [regex]::Escape(($pattern -replace "\\","\").Split("\")[-1]) } |
+              Select-Object -ExpandProperty FullName |
+              Add-Content $inventory
+          }
 
-          target_compile_options(
-              ngba_native_gui
-              PRIVATE
-              -O2
-              -fno-strict-aliasing
-          )
-          CMAKE
+          Get-Content $inventory
+          "SDK_EXTRACTED=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SDK_INVENTORY=$inventory" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-          cat "$PROJECT/CMakeLists.txt"
-
-      - name: Configure Symbian metadata
-        shell: bash
-        run: |
-          set -e
-
-          cp symbian.toml "$PROJECT/symbian.toml"
-
-          python - "$PROJECT/symbian.toml" \
-            "${{ matrix.architecture }}" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          path = pathlib.Path(sys.argv[1])
-          architecture = sys.argv[2]
-
-          content = path.read_text()
-
-          content, count = re.subn(
-              r'(?m)^(\s*architecture\s*=\s*)"[^"]+"\s*$',
-              lambda m: m.group(1) + '"' + architecture + '"',
-              content,
-              count=1
-          )
-
-          if count != 1:
-              raise SystemExit(
-                  "ERROR: Architecture setting not found."
-              )
-
-          path.write_text(content)
-          print(path.read_text())
-          PY
-
-      - name: Verify sources
-        shell: bash
-        run: |
-          set -e
-
-          test -s "$PROJECT/app.cc"
-          grep -q 'int main' "$PROJECT/app.cc"
-          test -s "$PROJECT/src/window_server.cc"
-          test -s "$PROJECT/src/window_server.h"
-          test -s "$PROJECT/src/rom_loader.h"
-          test -s "$PROJECT/src/rom_loader.cc"
-          test -s "$PROJECT/src/arm7tdmi.h"
-          test -s "$PROJECT/src/arm7tdmi.cc"
-          test -s "$PROJECT/src/gba_memory.h"
-          test -s "$PROJECT/src/gba_memory.cc"
-          test -s "$PROJECT/src/gba_audio.h"
-          test -s "$PROJECT/src/gba_audio.cc"
-          test -s "$PROJECT/src/gba_audio_output.h"
-          test -s "$PROJECT/src/gba_audio_output.cc"
-          test -s "$PROJECT/src/gba_ppu.h"
-          test -s "$PROJECT/src/gba_ppu.cc"
-          test -s "$PROJECT/src/gba_screen_view.h"
-          test -s "$PROJECT/src/gba_screen_view.cc"
-          test -s "$PROJECT/src/cpu_selftest.h"
-          test -s "$PROJECT/src/cpu_selftest.cc"
-
-          grep -q 'GuiWindowServerMain' "$PROJECT/app.cc"
-          grep -q 'NgbaLoadRom' "$PROJECT/src/rom_loader.cc"
-          grep -q 'NgbaCpuReset' "$PROJECT/src/arm7tdmi.cc"
-          grep -q 'NgbaCpuStep' "$PROJECT/src/arm7tdmi.cc"
-          grep -q 'NgbaMemoryInit' "$PROJECT/src/gba_memory.cc"
-          grep -q 'NgbaMemoryRead32' "$PROJECT/src/gba_memory.cc"
-          grep -q 'NgbaMemoryWrite32' "$PROJECT/src/gba_memory.cc"
-          grep -q 'NgbaAudioTickCycles' "$PROJECT/src/gba_audio.cc"
-          grep -q 'NgbaAudioReadPcm' "$PROJECT/src/gba_audio.cc"
-          grep -q 'CMdaAudioOutputStream' "$PROJECT/src/gba_audio_output.cc"
-          grep -q 'NgbaAudioOutputThread' "$PROJECT/src/gba_audio_output.cc"
-          grep -q 'NgbaAudioWriteIo8' "$PROJECT/src/gba_memory.cc"
-          grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
-          grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
-          grep -q 'NgbaPpuRunFrame' "$PROJECT/src/gba_ppu.cc"
-          grep -q 'NgbaPpuGetFrameBufferRgb555' "$PROJECT/src/gba_ppu.cc"
-
-          grep -q 'NgbaScreenViewInitialize' \
-            "$PROJECT/src/gba_screen_view.cc"
-
-          grep -q 'NgbaScreenViewDraw' \
-            "$PROJECT/src/gba_screen_view.cc"
-
-          grep -q 'LoadLanguageMode' \
-            "$PROJECT/src/window_server.cc"
-
-          grep -q 'SaveLanguageMode' \
-            "$PROJECT/src/window_server.cc"
-
-          grep -q 'NgbaLoadRom' \
-            "$PROJECT/src/window_server.cc"
-
-          grep -q 'NgbaReleaseRom' \
-            "$PROJECT/src/window_server.cc"
-
-          if [ -f "$PROJECT/src/app.cc" ]; then
-            echo "ERROR: Duplicate app.cc."
-            exit 1
-          fi
-
-          if grep -nE 'TRAPD|CTrapCleanup|TTrap' \
-            "$PROJECT/src/window_server.cc"; then
-            echo "ERROR: Unsupported trap symbols detected."
-            exit 1
-          fi
-
-          echo "Source verification passed."
-
-      - name: Clean build
-        shell: bash
-        run: |
-          set -e
-          rm -rf "$PROJECT/.symbian/build"
-          rm -rf "$PROJECT/.symbian/package"
-
-      - name: Build N-GBA for Nokia E6
-        shell: bash
-        run: |
-          set -e
-
-          symbian app build --project "$PROJECT"
-
-          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
-
-          if [ ! -s "$EXE" ]; then
-            echo "ERROR: Executable not generated."
-            find "$PROJECT/.symbian" \
-              -maxdepth 7 -type f || true
-            exit 1
-          fi
-
-          echo "Executable generated:"
-          ls -lh "$EXE"
-
-      - name: Inspect E32 executable
-        shell: bash
-        run: |
-          set -e
-
-          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
-
-          symbian inspect --format e32 "$EXE" \
-            | tee "$RUNNER_TEMP/ngba-e32-inspection.txt"
-
-      - name: Package SIS
-        shell: bash
-        run: |
-          set -e
-
-          EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
-          OUT="$PROJECT/.symbian/package"
-
-          mkdir -p "$OUT"
-
-          symbian package \
-            --project "$PROJECT" \
-            --artifact "$EXE" \
-            --output "$OUT"
-
-          mapfile -t SIS_FILES < <(
-            find "$OUT" -maxdepth 2 -type f -name '*.sis' | sort
-          )
-
-          if [ "${#SIS_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: SIS not generated."
-            find "$PROJECT/.symbian" \
-              -maxdepth 7 -type f || true
-            exit 1
-          fi
-
-          printf 'Generated SIS package(s):\n'
-          printf '%s\n' "${SIS_FILES[@]}"
-          ls -lh "${SIS_FILES[@]}"
-
-      - name: Inspect SIS
-        shell: bash
-        run: |
-          set -e
-
-          set -euo pipefail
-
-          mapfile -t SIS_FILES < <(
-            find "$PROJECT/.symbian/package" -maxdepth 2 \
-              -type f -name '*.sis' | sort
-          )
-
-          if [ "${#SIS_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: No SIS package available for inspection."
-            exit 1
-          fi
-
-          for SIS in "${SIS_FILES[@]}"; do
-            echo "Inspecting: $SIS"
-            symbian inspect --format sis "$SIS"
-          done | tee "$RUNNER_TEMP/ngba-sis-inspection.txt"
-
-      - name: Upload N-GBA Nokia E6 artifact
+      - name: Upload SDK inspection report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv6
+          name: N-GBA-Symbian3-SDK-v1-Inspection
           if-no-files-found: warn
           path: |
-            ${{ runner.temp }}/ngba_native_gui/.symbian/build/
-            ${{ runner.temp }}/ngba_native_gui/.symbian/package/
-            ${{ runner.temp }}/ngba-e32-inspection.txt
-            ${{ runner.temp }}/ngba-sis-inspection.txt
+            ${{ runner.temp }}/symbian3-sdk-archive-list.txt
+            ${{ runner.temp }}/symbian3-sdk-tool-inventory.txt
