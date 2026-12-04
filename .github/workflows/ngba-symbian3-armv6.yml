@@ -123,10 +123,16 @@ jobs:
           mkdir -p "$gcce_root"
           cp -a "$installer_root/." "$gcce_root/"
           gxx="$gcce_root/bin/arm-none-symbianelf-g++.exe"
-          cc1plus="$gcce_root/libexec/gcc/arm-none-symbianelf/4.4.1/cc1plus.exe"
           echo "GCCE_ROOT=$gcce_root" | tee -a "$report"
-          test -f "$gxx"
-          test -f "$cc1plus"
+          echo '--- Verify extracted GCCE driver and frontend ---' | tee -a "$report"
+          find "$gcce_root" -type f \( -iname 'arm-none-symbianelf-g++.exe' -o -iname 'cc1plus.exe' -o -iname 'as.exe' -o -iname 'ld.exe' \) -printf '%p (%s bytes)\\n' | tee -a "$report"
+          test -s "$gxx"
+          cc1plus="$(find "$gcce_root" -type f -iname cc1plus.exe -print -quit || true)"
+          if test -z "$cc1plus"; then
+            echo 'ERROR: GCCE C++ frontend cc1plus.exe is missing from extracted installer.' | tee -a "$report"
+            exit 1
+          fi
+          echo "GCCE_CC1PLUS=$cc1plus" | tee -a "$report"
           bindir="$(dirname "$gxx")"
           mingw_bindir="$payload/CPP_Toolchain/epoc32/tools/sbs/win32/mingw/bin"
           test -x "$mingw_bindir/as.exe"
