@@ -1,4 +1,4 @@
-name: N-GBA - Symbian^3 SDK v1.0 GCCE Runtime Probe
+name: N-GBA - Symbian^3 GCCE ARMv6 Toolchain Validation
 
 on:
   workflow_dispatch:
@@ -11,150 +11,115 @@ permissions:
   contents: read
 
 jobs:
-  sdk-probe:
-    name: Inspect Nokia Symbian^3 SDK and GCCE runtime
+  toolchain-validation:
+    name: Inspect all Symbian GCCE installers and ARMv6 SBS configuration
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      - name: Install SDK archive inspection tools
+      - name: Install archive and binary inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y unshield p7zip-full file binutils
+          sudo apt-get install -y unshield p7zip-full file binutils perl
 
-      - name: Download and verify exact SDK Release asset
+      - name: Download and verify the exact Nokia Symbian^3 SDK
         shell: bash
         run: |
           set -euo pipefail
           url='https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
           archive="$RUNNER_TEMP/Symbian_3_SDK_v1_0_en.zip"
           expected='8838d687f0f80146338ca851185bb94700200be3bd32127b074201c76824b1d3'
-
           curl -fL --retry 3 "$url" -o "$archive"
-          actual="$(sha256sum "$archive" | awk '{print $1}')"
-          size="$(stat -c '%s' "$archive")"
-          echo "SDK_SIZE=$size"
-          echo "SDK_SHA256=$actual"
-          test "$size" = '866381862'
-          test "$actual" = "$expected"
+          test "$(stat -c '%s' "$archive")" = '866381862'
+          test "$(sha256sum "$archive" | awk '{print $1}')" = "$expected"
+          echo "SDK archive verified: $(stat -c '%s' "$archive") bytes"
 
-      - name: Extract InstallShield data1.cab
+      - name: Extract SDK InstallShield payload
         shell: bash
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/symbian3-sdk"
-          outer="$root/outer"
-          payload="$root/payload"
-          mkdir -p "$outer" "$payload"
+          mkdir -p "$root/outer" "$root/payload"
+          7z x "$RUNNER_TEMP/Symbian_3_SDK_v1_0_en.zip" "-o$root/outer" -y
+          test -f "$root/outer/data1.cab"
+          unshield x -d "$root/payload" "$root/outer/data1.cab"
+          echo "SDK_PAYLOAD=$root/payload" >> "$GITHUB_ENV"
 
-          7z x "$RUNNER_TEMP/Symbian_3_SDK_v1_0_en.zip" "-o$outer" -y
-          cab="$outer/data1.cab"
-          test -f "$cab"
-          file "$cab"
-          unshield x -d "$payload" "$cab"
-
-          echo '=== EXTRACTED SDK TOP-LEVEL ==='
-          find "$payload" -maxdepth 3 -type d | sort | head -200
-          echo '=== GCCE DOCUMENTATION ==='
-          readme="$(find "$payload" -iname 'GCCE_readme.txt' -print -quit)"
-          test -n "$readme"
-          cat "$readme"
-
-          echo "SDK_PAYLOAD=$payload" >> "$GITHUB_ENV"
-
-      - name: Extract nested GCCE toolchain data
+      - name: Inspect every GCCE installer and ARMv6 configuration
         shell: bash
         run: |
           set -euo pipefail
           payload="$SDK_PAYLOAD"
-          installer="$payload/CPP_Toolchain/epoc32/tools/distrib/symbian-adt-4.4-172-arm-none-symbianelf.exe"
-          nested="$RUNNER_TEMP/gcce-installer-container"
-          toolchain="$RUNNER_TEMP/gcce-toolchain-files"
-          report="$RUNNER_TEMP/symbian3-gcce-toolchain-report.txt"
-          mkdir -p "$nested" "$toolchain"
-          test -f "$installer"
-
-          echo '=== EXTRACT INSTALLER CONTAINER ===' | tee "$report"
-          7z x "$installer" "-o$nested" -y 2>&1 | tail -35 | tee -a "$report" || true
-
-          resource="$(find "$nested" -type f -iname Resource1.zip -print -quit)"
-          execute="$(find "$nested" -type f -iname Execute.zip -print -quit)"
-          test -n "$resource"
-          echo "RESOURCE1_SIZE=$(stat -c '%s' "$resource")" | tee -a "$report"
-          echo '=== GCCE 4.4.1 RESOURCE ARCHIVE SUMMARY ===' | tee -a "$report"
-          7z l "$resource" 2>&1 | tail -45 | tee -a "$report"
-          echo '=== EXTRACT GCCE 4.4.1 TOOLCHAIN PAYLOAD ===' | tee -a "$report"
-          7z x "$resource" "-o$toolchain" -y 2>&1 | tail -45 | tee -a "$report"
-
-          if test -f "$execute"; then
-            echo '=== EXECUTE ARCHIVE SUMMARY ===' | tee -a "$report"
-            7z l "$execute" 2>&1 | tail -35 | tee -a "$report"
-          fi
-
+          report="$RUNNER_TEMP/ngba-symbian3-gcce-validation.txt"
+          work="$RUNNER_TEMP/gcce-installer-validation"
+          mkdir -p "$work"
           {
+            echo 'N-GBA Symbian^3 GCCE validation'
+            echo "SDK_PAYLOAD=$payload"
             echo
-            echo '=== ACTUAL GCCE EXECUTABLE CANDIDATES ==='
-            find "$toolchain" -type f \( -iname '*gcc*' -o -iname '*g++*' -o -iname '*symbianelf*' -o -iname 'as' -o -iname 'ld' \) -printf '%p (%s bytes)\n' | head -350 || true
+            echo '=== GCCE README ==='
+            readme="$(find "$payload" -iname 'GCCE_readme.txt' -print -quit)"
+            if test -n "$readme"; then cat "$readme"; fi
             echo
-            echo '=== GCCE TOOLCHAIN BIN DIRECTORIES ==='
-            find "$toolchain" -type d -iname bin -print | head -100 || true
+            echo '=== ALL ARM-NONE-SYMBIANELF INSTALLERS ==='
+            find "$payload" -type f \( -iname '*arm-none-symbianelf*.exe' -o -iname '*symbian-adt*.exe' \) -printf '%p (%s bytes)\n' | sort
             echo
-            echo '=== SDK SBS / SIS TOOL CANDIDATES ==='
-            find "$payload" -type f \( -iname 'sbs' -o -iname 'sbs.exe' -o -iname 'abld.bat' -o -iname 'bldmake.bat' -o -iname 'makesis.exe' -o -iname 'signsis.exe' -o -iname 'devices.exe' \) -printf '%p (%s bytes)\n' | head -250 || true
+            echo '=== ARMv6 SBS CONFIGURATION ALIASES ==='
+            grep -n -i -C 2 'armv6.*gcce\|armv6_urel_gcce\|armv6_udeb_gcce' "$payload/CPP_Toolchain/epoc32/sbs_config/gcce.xml" || true
             echo
-            echo '=== GCCE SBS CONFIGURATION ==='
-            for f in "$payload/CPP_Toolchain/epoc32/tools/sbs/lib/config/gcce.xml" "$payload/CPP_Toolchain/epoc32/sbs_config/gcce.xml"; do
-              if test -f "$f"; then
-                echo "--- $f"
-                sed -n '1,220p' "$f"
-              fi
-            done
+            echo '=== GCCE BUILD CONFIGURATION FLAGS ==='
+            grep -n -E 'CC.ARMV5|CC.ARMV6|CC.ARMV7|GCCECC|GCCELD|GCCEAR|CC_ERRORS_CONTROL_OPTION' "$payload/CPP_Toolchain/epoc32/tools/sbs/lib/config/gcce.xml" || true
             echo
-            echo '=== SDK BUILD ENVIRONMENT FILES ==='
-            find "$payload" -maxdepth 5 -type f \( -iname 'setenv*' -o -iname '*sbs*.cmd' -o -iname '*sbs*.bat' -o -iname 'epoc32.*' \) -printf '%p\n' | head -150 || true
-          } | tee -a "$report"
-
-          echo "GCCE_TOOLCHAIN_ROOT=$toolchain" >> "$GITHUB_ENV"
-
-      - name: Probe GCCE executable format and Wine compatibility
-        shell: bash
-        run: |
-          set -uo pipefail
-          report="$RUNNER_TEMP/symbian3-gcce-runtime-probe.txt"
-          bin="$GCCE_TOOLCHAIN_ROOT/\$IA_PROJECT_DIR\$/ia_application_files/bin"
-          gcc="$bin/arm-none-symbianelf-gcc.exe"
-          gxx="$bin/arm-none-symbianelf-g++.exe"
-
-          {
-            echo '=== GCCE EXECUTABLE FILE FORMATS ==='
-            test -f "$gcc" && file "$gcc" && objdump -p "$gcc" | head -45 || true
-            test -f "$gxx" && file "$gxx" && objdump -p "$gxx" | head -45 || true
-            echo
-            echo '=== GCCE VERSION STRINGS ==='
-            strings "$gcc" 2>/dev/null | grep -Ei '4\\.[0-9]+\\.[0-9]+|GCC|Sourcery|CodeSourcery' | head -35 || true
-            echo
-            echo '=== WINE AVAILABILITY ==='
+            echo '=== SBS LAUNCHER ==='
+            sed -n '1,100p' "$payload/CPP_Toolchain/epoc32/tools/sbs/bin/sbs" || true
           } | tee "$report"
 
-          sudo apt-get update
-          sudo apt-get install -y wine64
-          wine_bin="$(command -v wine || find /usr -type f -name wine64 -print -quit)"
-          echo "WINE_BINARY=$wine_bin" | tee -a "$report"
+          index=0
+          while IFS= read -r installer; do
+            index=$((index + 1))
+            dest="$work/installer-$index"
+            mkdir -p "$dest/container" "$dest/toolchain"
+            {
+              echo
+              echo "=== INSTALLER $index: $installer ==="
+              file "$installer"
+            } | tee -a "$report"
 
-          if test -n "$wine_bin" && test -f "$gcc"; then
-            export WINEDEBUG=-all
-            timeout 45s "$wine_bin" "$gcc" --version 2>&1 | tee -a "$report" || true
-            timeout 45s "$wine_bin" "$gcc" -dumpmachine 2>&1 | tee -a "$report" || true
-          fi
+            7z x "$installer" "-o$dest/container" -y > "$dest/extract.log" 2>&1 || true
+            resource="$(find "$dest/container" -type f -iname Resource1.zip -print -quit)"
+            if test -z "$resource"; then
+              echo 'No Resource1.zip found in this installer.' | tee -a "$report"
+              continue
+            fi
 
-          cat "$report"
+            echo "Resource archive: $resource" | tee -a "$report"
+            7z x "$resource" "-o$dest/toolchain" -y > "$dest/resource.log" 2>&1 || true
+            {
+              echo '--- Compiler executable candidates ---'
+              find "$dest/toolchain" -type f \( -iname '*g++.exe' -o -iname '*gcc.exe' -o -iname '*as.exe' -o -iname '*ld.exe' -o -iname '*readelf.exe' \) -printf '%p (%s bytes)\n' | sort
+              echo '--- Binary format and PE machine ---'
+              while IFS= read -r exe; do
+                echo "FILE: $exe"
+                file "$exe"
+                objdump -f "$exe" 2>&1 | head -8 || true
+                echo 'VERSION STRINGS:'
+                strings "$exe" | grep -E -m 8 'GCC:|gcc version|4\.[0-9]+\.[0-9]+|2008q[0-9]' || true
+              done < <(find "$dest/toolchain" -type f \( -iname '*g++.exe' -o -iname '*gcc.exe' \) | sort)
+              echo '--- Compiler library version directories ---'
+              find "$dest/toolchain" -type d -path '*/lib/gcc/*/*' -print | head -30
+              echo '--- README ---'
+              find "$dest/toolchain" -type f -iname 'README*symbianelf*' -exec sh -c 'echo "### $1"; cat "$1"' _ {} \; | head -80
+            } | tee -a "$report"
+          done < <(find "$payload" -type f \( -iname '*arm-none-symbianelf*.exe' -o -iname '*symbian-adt*.exe' \) | sort)
 
-      - name: Upload Symbian^3 SDK and GCCE inspection report
+          echo
+          echo "Validation report: $report"
+          echo "REPORT_PATH=$report" >> "$GITHUB_ENV"
+
+      - name: Upload GCCE validation report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Symbian3-SDK-v1-GCCE-Inspection
-          path: |
-            ${{ runner.temp }}/symbian3-gcce-toolchain-report.txt
-            ${{ runner.temp }}/symbian3-gcce-runtime-probe.txt
+          name: N-GBA-Symbian3-GCCE-ARMv6-Validation
+          path: ${{ runner.temp }}/ngba-symbian3-gcce-validation.txt
           if-no-files-found: warn
