@@ -8,9 +8,9 @@ permissions:
 
 jobs:
   probe:
-    name: Inspect GCCE 4.4.1 package contents
+    name: Inspect Symbian3 SDK installer payload
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Download mirrored SDK
@@ -25,7 +25,7 @@ jobs:
           }
           Get-Item $zip | Format-List FullName,Length
 
-      - name: Diagnose CAB and inventory toolchain
+      - name: Identify installer format and extract payload candidates
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -33,71 +33,88 @@ jobs:
           if (!(Test-Path $sevenZip)) {
             choco install 7zip -y --no-progress
           }
-          if (!(Test-Path $sevenZip)) {
-            throw "7-Zip was not installed."
-          }
+          if (!(Test-Path $sevenZip)) { throw "7-Zip was not installed." }
 
-          $work = "$env:RUNNER_TEMP\sdk-probe"
-          $outer = "$work\outer"
-          New-Item -ItemType Directory -Force -Path $outer | Out-Null
           $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
-          $cab = Join-Path $outer "data2.cab"
+          $work = "$env:RUNNER_TEMP\sdk-probe"
+          $cabDir = Join-Path $work "cab"
+          $sevenDir = Join-Path $work "seven"
+          $expandDir = Join-Path $work "expand"
           $reportPath = "$env:RUNNER_TEMP\gcce-payload-report.txt"
+          New-Item -ItemType Directory -Force -Path $cabDir,$sevenDir,$expandDir | Out-Null
           $report = [System.Collections.Generic.List[string]]::new()
 
-          $report.Add("=== SDK archive ===")
+          $report.Add("=== SDK ZIP ===")
           $report.Add("ZIP size: $((Get-Item $zip).Length) bytes")
+          $zipListing = & $sevenZip l -slt $zip 2>&1
+          $zipExit = $LASTEXITCODE
+          $report.Add("7-Zip ZIP listing exit: $zipExit")
+          $report.AddRange([string[]]$zipListing)
+          $cabEntries = @($zipListing | Where-Object { [string]$_ -match '(?i)Path = .*\.(cab|msi|exe)$' })
+          $report.Add("")
+          $report.Add("=== Installer/archive entries inside ZIP ===")
+          if ($cabEntries.Count) { $report.AddRange([string[]]$cabEntries) }
+          else { $report.Add("No CAB/MSI/EXE entries identified in ZIP listing.") }
 
-          $extractOutput = & $sevenZip x $zip "data2.cab" "-o$outer" -y 2>&1
+          $cab = Join-Path $work "data2.cab"
+          $extractOutput = & $sevenZip x $zip "data2.cab" "-o$work" -y 2>&1
           $extractExit = $LASTEXITCODE
           $report.Add("")
-          $report.Add("=== Extract data2.cab ===")
-          $report.Add("7-Zip exit code: $extractExit")
+          $report.Add("=== Extract data2.cab from ZIP ===")
+          $report.Add("7-Zip exit: $extractExit")
           $report.AddRange([string[]]$extractOutput)
-          if (!(Test-Path $cab)) {
-            $report.Add("ERROR: data2.cab was not found.")
-          } else {
-            $report.Add("CAB size: $((Get-Item $cab).Length) bytes")
+
+          if (Test-Path $cab) {
+            $file = Get-Item $cab
+            $report.Add("data2.cab size: $($file.Length) bytes")
+            $stream = [System.IO.File]::OpenRead($cab)
+            try {
+              $buffer = New-Object byte[] 64
+              $read = $stream.Read($buffer,0,$buffer.Length)
+            } finally { $stream.Dispose() }
+            $header = [BitConverter]::ToString($buffer,0,$read)
+            $ascii = -join ($buffer[0..([Math]::Max(0,$read-1))] | ForEach-Object { if ($_ -ge 32 -and $_ -le 126) { [char]$_ } else { "." } })
+            $report.Add("First bytes (hex): $header")
+            $report.Add("First bytes (text): $ascii")
 
             $report.Add("")
-            $report.Add("=== 7-Zip CAB listing diagnostic ===")
-            $listing = & $sevenZip l -tCab -slt $cab 2>&1
-            $listExit = $LASTEXITCODE
-            $report.Add("7-Zip exit code: $listExit")
-            $report.AddRange([string[]]$listing)
+            $report.Add("=== 7-Zip automatic format detection and extraction ===")
+            $sevenOutput = & $sevenZip x $cab "-o$sevenDir" -y 2>&1
+            $sevenExit = $LASTEXITCODE
+            $report.Add("7-Zip extraction exit: $sevenExit")
+            $report.AddRange([string[]]$sevenOutput)
 
             $report.Add("")
-            $report.Add("=== Windows expand.exe CAB listing diagnostic ===")
-            $expandOutput = & "$env:SystemRoot\System32\expand.exe" -D $cab 2>&1
+            $report.Add("=== Windows expand.exe extraction attempt ===")
+            $expandOutput = & "$env:SystemRoot\System32\expand.exe" -F:* $cab $expandDir 2>&1
             $expandExit = $LASTEXITCODE
-            $report.Add("expand.exe exit code: $expandExit")
+            $report.Add("expand.exe extraction exit: $expandExit")
             $report.AddRange([string[]]$expandOutput)
+          } else {
+            $report.Add("ERROR: data2.cab was not extracted from the ZIP.")
+          }
 
-            $report.Add("")
-            $report.Add("=== GCCE / SBSv2 filename matches ===")
-            $patterns = @(
-              "arm-none-symbianelf-g++.exe",
-              "arm-none-symbianelf-gcc.exe",
-              "arm-none-symbianelf-ld.exe",
-              "gcc.exe",
-              "g++.exe",
-              "sbs.bat",
-              "sbs.exe",
-              "gcce.xml",
-              "gcce_4_4_1_howto.txt",
-              "symbian-adt-4.4-172"
-            )
-            $allOutput = @($listing) + @($expandOutput)
-            $matches = foreach ($line in $allOutput) {
-              foreach ($pattern in $patterns) {
-                if ([string]$line -match [regex]::Escape($pattern)) {
-                  [string]$line
-                  break
-                }
-              }
+          $report.Add("")
+          $report.Add("=== GCCE / SBSv2 files found in extracted content ===")
+          $patterns = '(?i)(arm-none-symbianelf-(gcc|g\+\+|ld)|\\(gcc|g\+\+|sbs)(\.exe|\.bat)?$|sbs\.bat|gcce.*(xml|txt)|symbian-adt-4\.4-172)'
+          $found = @()
+          foreach ($root in @($sevenDir,$expandDir)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match $patterns } |
+                ForEach-Object { $_.FullName }
             }
-            if ($matches) { $report.AddRange([string[]]$matches) }
-            else { $report.Add("No GCCE filename matches in listing output; CAB format/support may need another extractor.") }
+          }
+          if ($found.Count) { $report.AddRange([string[]]($found | Sort-Object -Unique)) }
+          else { $report.Add("No matching GCCE/SBSv2 filenames found by these extraction attempts.") }
+
+          $report.Add("")
+          $report.Add("=== Extracted file counts ===")
+          foreach ($root in @($sevenDir,$expandDir)) {
+            if (Test-Path $root) {
+              $count = (Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+              $report.Add("$root : $count files")
+            }
           }
 
           $report | Set-Content -Path $reportPath -Encoding UTF8
