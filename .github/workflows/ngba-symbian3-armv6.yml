@@ -151,7 +151,7 @@ jobs:
           } 2>&1 | tee -a "$report"
 
           echo | tee -a "$report"
-          echo '=== N-GBA SYMBIAN SOURCE ASSEMBLY TEST (NO ASSEMBLER STEP) ===' | tee -a "$report"
+          echo '=== N-GBA SYMBIAN SOURCE OBJECT TEST (GCCE ASSEMBLER) ===' | tee -a "$report"
           toolchain="$(find "$payload" -type d -name CPP_Toolchain -print -quit || true)"
           api="$(find "$payload" -type d -name CPP_API -print -quit || true)"
           gcce_header="$(find "$payload" -type f -path '*/epoc32/include/gcce/gcce.h' -print -quit || true)"
@@ -243,7 +243,7 @@ jobs:
           )
           compile_failed=0
           for source in "${source_files[@]}"; do
-            object="$work/ngba-objects/$(basename "${source%.*}").s"
+            object="$work/ngba-objects/$(basename "${source%.*}").o"
             echo "--- Compiling $source to ARMv6 assembly ---" | tee -a "$report"
             if test ! -f "$source"; then
               echo "SOURCE_NOT_FOUND=$source" | tee -a "$report"
@@ -254,19 +254,21 @@ jobs:
             for include_dir in "${private_header_dirs[@]}"; do
               extra_include_args+=(-I "$include_dir")
             done
-            if wine "$gxx" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
-              echo "ASSEMBLY_PASS=$source" | tee -a "$report"
+              file "$object" | tee -a "$report"
+              objdump -f "$object" 2>&1 | tee -a "$report"
+              echo "OBJECT_PASS=$source" | tee -a "$report"
             else
               compile_failed=1
               echo "COMPILE_FAIL=$source" | tee -a "$report"
             fi
           done
           if test "$compile_failed" -ne 0; then
-            echo 'N_GBA_SOURCE_ASSEMBLY_TEST=FAIL' | tee -a "$report"
+            echo 'N_GBA_SOURCE_OBJECT_TEST=FAIL' | tee -a "$report"
             exit 1
           fi
-          echo 'N_GBA_SOURCE_ASSEMBLY_TEST=PASS' | tee -a "$report"
+          echo 'N_GBA_SOURCE_OBJECT_TEST=PASS' | tee -a "$report"
 
           echo
           echo "Validation report: $report"
