@@ -144,11 +144,17 @@ jobs:
           echo '=== N-GBA SYMBIAN SOURCE COMPILE TEST ===' | tee -a "$report"
           sdk="$payload/CPP_Toolchain"
           include="$sdk/epoc32/include"
-          gcce_header="$include/gcce/gcce.h"
-          test -f "$gcce_header"
+          gcce_header="$(find "$sdk/epoc32" -type f -path '*/gcce/gcce.h' -print -quit)"
+          echo "GCCE_HEADER=$gcce_header" | tee -a "$report"
+          if test -z "$gcce_header"; then
+            echo 'ERROR: gcce.h was not found in extracted SDK epoc32 tree.' | tee -a "$report"
+            find "$sdk/epoc32/include" -maxdepth 4 -type f -iname '*gcce*' -print | head -100 | tee -a "$report"
+            exit 1
+          fi
           mkdir -p "$work/ngba-objects"
           source_files=(
             src/main.cpp
+            src/app.cc
             src/window_server.cc
             src/rom_loader.cc
             src/arm7tdmi.cc
@@ -158,12 +164,18 @@ jobs:
             src/gba_audio_output.cc
             src/gba_screen_view.cc
             src/rom_browser.cc
+            src/cpu_selftest.cc
           )
           compile_failed=0
           for source in "${source_files[@]}"; do
             object="$work/ngba-objects/$(basename "${source%.*}").o"
             echo "--- Compiling $source ---" | tee -a "$report"
-            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -include "$gcce_header" -I "$include" -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if test ! -f "$source"; then
+              echo "SOURCE_NOT_FOUND=$source" | tee -a "$report"
+              compile_failed=1
+              continue
+            fi
+            if wine "$gxx" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -include "$gcce_header" -I "$include" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               echo "COMPILE_PASS=$source" | tee -a "$report"
             else
