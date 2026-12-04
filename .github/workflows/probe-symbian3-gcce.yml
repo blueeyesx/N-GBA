@@ -62,6 +62,26 @@ jobs:
             echo "=== GCCE / SBSv2 files found ==="
             find extract-data1 extract-data2 -type f 2>/dev/null | grep -Ei '(^|/)(arm-none-symbianelf-(gcc|g\+\+|ld)|gcc(\.exe)?|g\+\+(\.exe)?|sbs(\.bat)?|abld(\.bat)?)(/|$)|gcce|symbian.*(gcc|sbs)' || true
             echo
+            echo "=== GCCE installer candidates ==="
+            find extract-data2 -type f -iname '*symbian*adt*' -o -iname '*gcce*.exe' 2>/dev/null | head -80
+            INSTALLER="extract-data2/CPP_Toolchain/epoc32/tools/distrib/symbian-adt-4.4-172-arm-none-symbianelf.exe"
+            if [ -f "$INSTALLER" ]; then
+              echo
+              echo "=== GCCE 4.4-172 installer metadata ==="
+              file "$INSTALLER"
+              stat -c 'Installer size: %s bytes' "$INSTALLER"
+              echo
+              echo "=== 7-Zip installer listing ==="
+              7z l "$INSTALLER" 2>&1 | head -240 || true
+              echo
+              echo "=== Attempt installer payload extraction ==="
+              mkdir -p gcc-adt-extracted
+              7z x "$INSTALLER" -ogcc-adt-extracted -y 2>&1 | tail -100 || true
+              echo
+              echo "=== Compiler payload candidates after installer extraction ==="
+              find gcc-adt-extracted -type f 2>/dev/null | grep -Ei '(arm-none-symbianelf|/gcc(\.exe)?$|/g\+\+(\.exe)?$|/ld(\.exe)?$|/as(\.exe)?$|readme|license)' | head -240 || true
+            fi
+            echo
             echo "=== Extracted file counts ==="
             find extract-data1 extract-data2 -type f 2>/dev/null | wc -l
           } | tee "$REPORT"
