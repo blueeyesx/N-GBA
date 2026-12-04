@@ -1,0 +1,84 @@
+name: Mirror Symbian3 SDK to GitHub Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Install MEGA downloader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y megatools file
+
+      - name: Download SDK from MEGA
+        shell: bash
+        env:
+          MEGA_URL: "https://mega.nz/file/X5thgBwC#7zDVy5EkFK_HRKW8fQ3zOuTTz_g08SRkt_-V8cVLSdg"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mega-download"
+
+          # Convert the modern /file/ link to the legacy format supported
+          # by megatools' public-link downloader.
+          if [[ "$MEGA_URL" =~ ^https://mega\.nz/file/([^#]+)#(.+)$ ]]; then
+            FILE_ID="${BASH_REMATCH[1]}"
+            FILE_KEY="${BASH_REMATCH[2]}"
+            LEGACY_URL="https://mega.co.nz/#!${FILE_ID}!${FILE_KEY}"
+          else
+            echo "Unsupported MEGA file link format."
+            exit 1
+          fi
+
+          megadl --no-progress --path "$RUNNER_TEMP/mega-download" "$LEGACY_URL"
+
+          mapfile -t DOWNLOADED < <(find "$RUNNER_TEMP/mega-download" -maxdepth 1 -type f -printf '%p\n')
+          if [[ "${#DOWNLOADED[@]}" -ne 1 ]]; then
+            echo "Expected exactly one downloaded file; found ${#DOWNLOADED[@]}."
+            find "$RUNNER_TEMP/mega-download" -maxdepth 1 -type f -printf '%f\n'
+            exit 1
+          fi
+
+          FILE="${DOWNLOADED[0]}"
+          if [[ ! -s "$FILE" ]]; then
+            echo "Downloaded file is empty."
+            exit 1
+          fi
+
+          SIZE="$(stat -c%s "$FILE")"
+          if (( SIZE > 2147483648 )); then
+            echo "File exceeds GitHub's 2 GiB per-release-asset limit."
+            exit 1
+          fi
+
+          echo "SDK_FILE=$FILE" >> "$GITHUB_ENV"
+          echo "SDK_FILENAME=$(basename "$FILE")" >> "$GITHUB_ENV"
+          echo "Downloaded size: $SIZE bytes"
+          file "$FILE"
+
+      - name: Publish asset to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: symbian3-sdk-v1
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$SDK_FILE#${SDK_FILENAME}" \
+              --clobber --repo "$REPOSITORY"
+          else
+            gh release create "$TAG" "$SDK_FILE#${SDK_FILENAME}" \
+              --target V7C \
+              --title "Symbian^3 SDK v1.0 (March 2011)" \
+              --notes "Mirror of the user-provided public MEGA download. Original filename preserved." \
+              --repo "$REPOSITORY"
+          fi
+
+          echo "Release asset published:"
+          gh release view "$TAG" --repo "$REPOSITORY" --json url,assets
