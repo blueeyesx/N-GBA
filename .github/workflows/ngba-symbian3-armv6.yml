@@ -1,4 +1,4 @@
-name: N-GBA - Symbian^3 SDK v1.0 Probe
+name: N-GBA - Symbian^3 SDK v1.0 GCCE Runtime Probe
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   sdk-probe:
-    name: Inspect Nokia Symbian^3 SDK and GCCE 4.4.1
+    name: Inspect Nokia Symbian^3 SDK and GCCE runtime
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -116,6 +116,39 @@ jobs:
 
           echo "GCCE_TOOLCHAIN_ROOT=$toolchain" >> "$GITHUB_ENV"
 
+      - name: Probe GCCE executable format and Wine compatibility
+        shell: bash
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/symbian3-gcce-runtime-probe.txt"
+          bin="$GCCE_TOOLCHAIN_ROOT/\$IA_PROJECT_DIR\$/ia_application_files/bin"
+          gcc="$bin/arm-none-symbianelf-gcc.exe"
+          gxx="$bin/arm-none-symbianelf-g++.exe"
+
+          {
+            echo '=== GCCE EXECUTABLE FILE FORMATS ==='
+            test -f "$gcc" && file "$gcc" && objdump -p "$gcc" | head -45 || true
+            test -f "$gxx" && file "$gxx" && objdump -p "$gxx" | head -45 || true
+            echo
+            echo '=== GCCE VERSION STRINGS ==='
+            strings "$gcc" 2>/dev/null | grep -Ei '4\\.[0-9]+\\.[0-9]+|GCC|Sourcery|CodeSourcery' | head -35 || true
+            echo
+            echo '=== WINE AVAILABILITY ==='
+          } | tee "$report"
+
+          sudo apt-get update
+          sudo apt-get install -y wine64
+          wine_bin="$(command -v wine || find /usr -type f -name wine64 -print -quit)"
+          echo "WINE_BINARY=$wine_bin" | tee -a "$report"
+
+          if test -n "$wine_bin" && test -f "$gcc"; then
+            export WINEDEBUG=-all
+            timeout 45s "$wine_bin" "$gcc" --version 2>&1 | tee -a "$report" || true
+            timeout 45s "$wine_bin" "$gcc" -dumpmachine 2>&1 | tee -a "$report" || true
+          fi
+
+          cat "$report"
+
       - name: Upload Symbian^3 SDK and GCCE inspection report
         if: always()
         uses: actions/upload-artifact@v4
@@ -123,4 +156,5 @@ jobs:
           name: N-GBA-Symbian3-SDK-v1-GCCE-Inspection
           path: |
             ${{ runner.temp }}/symbian3-gcce-toolchain-report.txt
+            ${{ runner.temp }}/symbian3-gcce-runtime-probe.txt
           if-no-files-found: warn
