@@ -135,7 +135,23 @@ jobs:
           echo "GCCE_CC1PLUS=$cc1plus" | tee -a "$report"
           bindir="$(dirname "$gxx")"
           echo '--- Locate SDK GNU assembler and linker ---' | tee -a "$report"
-          mingw_as="$(find "$payload" -type f -iname as.exe -print | grep -Ei '/(mingw|mingw32)/bin/as\.exe
+          mingw_as="$(find "$payload" -type f -iname as.exe -print | grep -Ei '/(mingw|mingw32)/bin/as\.exe$' | head -1 || true)"
+          mingw_ld="$(find "$payload" -type f -iname ld.exe -print | grep -Ei '/(mingw|mingw32)/bin/ld\.exe$' | head -1 || true)"
+          if test -z "$mingw_as" || test -z "$mingw_ld"; then
+            echo 'ERROR: SDK GNU assembler/linker not found in extracted payload.' | tee -a "$report"
+            find "$payload" -type f \( -iname as.exe -o -iname ld.exe \) -print | sort | tee -a "$report"
+            exit 1
+          fi
+          mingw_bindir="$(dirname "$mingw_as")"
+          if test "$(dirname "$mingw_ld")" != "$mingw_bindir"; then
+            echo 'ERROR: assembler and linker candidates are not from the same bin directory.' | tee -a "$report"
+            echo "AS=$mingw_as LD=$mingw_ld" | tee -a "$report"
+            exit 1
+          fi
+          echo "SYMBIAN_ASSEMBLER=$mingw_as" | tee -a "$report"
+          echo "SYMBIAN_LINKER=$mingw_ld" | tee -a "$report"
+          file "$mingw_as" "$mingw_ld" | tee -a "$report"
+          wine "$mingw_as" --version 2>&1 | head -5 | tee -a "$report"
           wine "$mingw_ld" --version 2>&1 | head -5 | tee -a "$report"
           # GCCE 4.4.1 searches its target-specific bin directory for as/ld.
           # The SDK's SBS MinGW tools are the actual ARM-capable GNU binutils.
