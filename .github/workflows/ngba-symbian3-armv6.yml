@@ -213,18 +213,25 @@ jobs:
           fi
           private_include="$(dirname "$private_header")"
           echo "PRIVATE_INCLUDE=$private_include" | tee -a "$report"
-          # Temporary compile-probe shim: the published SDK payload omits this
-          # optional BitGDI extension header, although bitstd.h includes it.
-          # Keep the shim outside the repository source tree; it is NOT a
-          # replacement SDK header and cannot validate BitGDI extension use.
+          # The public SDK archive omits two genuine Symbian^3 public headers.
+          # Retrieve the original Nokia/Symbian headers from a pinned source commit.
+          # These files are used only as compile-time headers; no SDK binaries are replaced.
           compat="$work/compat"
-          mkdir -p "$compat/bitgdi" "$work/ngba-objects"
-          : > "$compat/bitgdi/bitgcextradata.h"
-          echo "TEMP_COMPAT_SHIM=$compat/bitgdi/bitgcextradata.h" | tee -a "$report"
+          mkdir -p "$compat/bitgdi" "$compat/graphics" "$work/ngba-objects"
+          symbian_source_commit='a48c2548bd6f6086dc5dd4a8b19705da2176039c'
+          source_root="https://raw.githubusercontent.com/cdaffara/symbiandump-os1/$symbian_source_commit"
+          curl -fL --retry 3 "$source_root/sf/os/graphics/graphicsdeviceinterface/bitgdi/inc/bitgcextradata.h" -o "$compat/bitgdi/bitgcextradata.h"
+          curl -fL --retry 3 "$source_root/sf/os/graphics/windowing/windowserver/inc/Graphics/windowserverconstants.h" -o "$compat/graphics/windowserverconstants.h"
+          grep -q 'CFbsBitGcExtraData' "$compat/bitgdi/bitgcextradata.h"
+          grep -q 'KWSERVServerName' "$compat/graphics/windowserverconstants.h"
+          echo "SYMBIAN_SOURCE_COMMIT=$symbian_source_commit" | tee -a "$report"
+          echo "BITGDI_HEADER=$compat/bitgdi/bitgcextradata.h" | tee -a "$report"
+          echo "WINDOWSERVER_CONSTANTS_HEADER=$compat/graphics/windowserverconstants.h" | tee -a "$report"
           source_files=(
             src/main.cpp
             src/app.cc
             src/window_server.cc
+            src/gba_screen_view.cc
             src/rom_loader.cc
             src/arm7tdmi.cc
             src/gba_memory.cc
@@ -259,8 +266,7 @@ jobs:
             echo 'N_GBA_SOURCE_ASSEMBLY_TEST=FAIL' | tee -a "$report"
             exit 1
           fi
-          echo 'N_GBA_SOURCE_ASSEMBLY_TEST=PARTIAL' | tee -a "$report"
-          echo 'BLOCKED_SOURCE=src/gba_screen_view.cc (SDK header bitgdi/bitgcextradata.h is absent)' | tee -a "$report"
+          echo 'N_GBA_SOURCE_ASSEMBLY_TEST=PASS' | tee -a "$report"
 
           echo
           echo "Validation report: $report"
