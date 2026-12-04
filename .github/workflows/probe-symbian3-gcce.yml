@@ -76,18 +76,22 @@ jobs:
             echo "data2.cab not found in outer ZIP." >> "$report"
           fi
 
-          {
-            echo
-            echo "=== GCCE / ARM / SBS MATCHES FROM ALL EXTRACTED FILES ==="
-            find "$work" -type f \\( -iname '*gcc*' -o -iname '*g++*' -o -iname '*arm-none-symbian*' -o -iname '*gcce*' -o -iname '*sbs*' -o -iname '*symbian-adt*' \\) -printf '%P\n' | sort
-            echo
-            echo "=== TOTAL EXTRACTED FILES ==="
-            find "$work" -type f | wc -l
-            echo
-            echo "=== TOTAL EXTRACTED SIZE ==="
-            du -sh "$work"
-          } >> "$report" 2>&1
+          echo >> "$report"
+          echo "=== GCCE / ARM / SBS MATCHES FROM ALL EXTRACTED FILES ===" >> "$report"
+          while IFS= read -r path; do
+            name="${path##*/}"
+            lower="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+            case "$lower" in
+              *gcc*|*g++*|*arm-none-symbian*|*gcce*|*sbs*|*symbian-adt*) printf '%s\n' "$path" ;;
+            esac
+          done < <(find "$work" -type f | sort) >> "$report"
 
+          echo >> "$report"
+          echo "=== TOTAL EXTRACTED FILES ===" >> "$report"
+          find "$work" -type f | wc -l >> "$report"
+          echo >> "$report"
+          echo "=== TOTAL EXTRACTED SIZE ===" >> "$report"
+          du -sh "$work" >> "$report"
           cat "$report"
 
       - name: Upload SDK inspection report
