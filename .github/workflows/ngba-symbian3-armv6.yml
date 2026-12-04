@@ -202,7 +202,14 @@ jobs:
           fi
           private_include="$(dirname "$private_header")"
           echo "PRIVATE_INCLUDE=$private_include" | tee -a "$report"
-          mkdir -p "$work/ngba-objects"
+          # Temporary compile-probe shim: the published SDK payload omits this
+          # optional BitGDI extension header, although bitstd.h includes it.
+          # Keep the shim outside the repository source tree; it is NOT a
+          # replacement SDK header and cannot validate BitGDI extension use.
+          compat="$work/compat"
+          mkdir -p "$compat/bitgdi" "$work/ngba-objects"
+          : > "$compat/bitgdi/bitgcextradata.h"
+          echo "TEMP_COMPAT_SHIM=$compat/bitgdi/bitgcextradata.h" | tee -a "$report"
           source_files=(
             src/main.cpp
             src/app.cc
@@ -229,7 +236,7 @@ jobs:
             for include_dir in "${private_header_dirs[@]}"; do
               extra_include_args+=(-I "$include_dir")
             done
-            if wine "$gxx" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if wine "$gxx" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               echo "ASSEMBLY_PASS=$source" | tee -a "$report"
             else
