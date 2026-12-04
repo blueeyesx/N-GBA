@@ -1,0 +1,89 @@
+name: Probe Symbian3 SDK GCCE Payload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Inspect GCCE 4.4.1 package contents
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Download mirrored SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
+          $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if (!(Test-Path $zip) -or (Get-Item $zip).Length -lt 800MB) {
+            throw "SDK archive download is incomplete."
+          }
+          Get-Item $zip | Format-List FullName,Length
+
+      - name: Extract installer CAB and inventory toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+          if (!(Test-Path $sevenZip)) {
+            choco install 7zip -y --no-progress
+          }
+          if (!(Test-Path $sevenZip)) {
+            throw "7-Zip was not installed."
+          }
+
+          $work = "$env:RUNNER_TEMP\sdk-probe"
+          $outer = "$work\outer"
+          New-Item -ItemType Directory -Force -Path $outer | Out-Null
+          & $sevenZip x "$env:RUNNER_TEMP\symbian3-sdk.zip" "data2.cab" "-o$outer" -y
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract data2.cab from SDK ZIP." }
+
+          $cab = Join-Path $outer "data2.cab"
+          if (!(Test-Path $cab)) { throw "data2.cab was not found after extraction." }
+
+          $listing = & $sevenZip l -slt $cab
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect data2.cab." }
+
+          $patterns = @(
+            "arm-none-symbianelf-g++.exe",
+            "arm-none-symbianelf-gcc.exe",
+            "arm-none-symbianelf-ld.exe",
+            "gcc.exe",
+            "g++.exe",
+            "sbs.bat",
+            "sbs.exe",
+            "gcce.xml",
+            "gcce_4_4_1_howto.txt",
+            "symbian-adt-4.4-172"
+          )
+
+          $matches = foreach ($line in $listing) {
+            foreach ($pattern in $patterns) {
+              if ($line -match [regex]::Escape($pattern)) {
+                $line
+                break
+              }
+            }
+          }
+
+          $report = @()
+          $report += "=== GCCE / SBSv2 payload matches ==="
+          if ($matches) { $report += $matches } else { $report += "No exact filename matches found; inspect full listing." }
+          $report += ""
+          $report += "=== CAB listing summary ==="
+          $report += ($listing | Select-Object -First 80)
+          $report | Set-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
+          Get-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
+
+      - name: Upload SDK payload inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Symbian3-SDK-GCCE-Payload-Inventory
+          path: ${{ runner.temp }}/gcce-payload-report.txt
+          if-no-files-found: warn
