@@ -12,95 +12,63 @@ permissions:
 
 jobs:
   probe:
-    name: Inspect Symbian3 SDK installer contents
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    name: Extract and identify GCCE 4.4.1 compiler
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
-      - name: Install inspection tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y p7zip-full cabextract unshield
-
       - name: Download mirrored SDK
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          url="https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
-          curl -fL --retry 3 "$url" -o "$RUNNER_TEMP/symbian3-sdk.zip"
-          test "$(stat -c%s "$RUNNER_TEMP/symbian3-sdk.zip")" -gt 800000000
-          ls -lh "$RUNNER_TEMP/symbian3-sdk.zip"
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'symbian3-sdk.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if ((Get-Item $zip).Length -lt 800000000) { throw 'SDK archive is unexpectedly small' }
+          Get-Item $zip | Format-List FullName,Length
 
-      - name: Inspect GCCE readme, compiler folders and all CAB payloads
-        shell: bash
+      - name: Extract SDK and inspect GCCE installer
+        shell: pwsh
         run: |
-          set -uo pipefail
-          work="$RUNNER_TEMP/sdk-probe"
-          mkdir -p "$work/outer" "$work/cab-extracted"
-          report="$RUNNER_TEMP/gcce-payload-report.txt"
+          $ErrorActionPreference = 'Continue'
+          $root = Join-Path $env:RUNNER_TEMP 'sdk-probe'
+          $outer = Join-Path $root 'outer'
+          $inner = Join-Path $root 'gcce-installer'
+          New-Item -ItemType Directory -Force -Path $outer,$inner | Out-Null
+          $report = Join-Path $env:RUNNER_TEMP 'gcce-installer-report.txt'
+          $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          if (!(Test-Path $seven)) { $seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
+          if (!$seven) { throw '7-Zip executable not found on runner' }
+          & $seven x (Join-Path $env:RUNNER_TEMP 'symbian3-sdk.zip') "-o$outer" -y | Out-File $report
+          $installer = Get-ChildItem $outer -Recurse -File -Filter 'symbian-adt-4.4-172-arm-none-symbianelf.exe' | Select-Object -First 1
+          if (!$installer) { throw 'GCCE 4.4.1 installer not found in SDK archive' }
+          "INSTALLER=$($installer.FullName)" | Add-Content $report
+          "INSTALLER_SIZE=$($installer.Length)" | Add-Content $report
+          '=== INSTALLER ARCHIVE LISTING ===' | Add-Content $report
+          & $seven l -slt $installer.FullName 2>&1 | Add-Content $report
+          '=== EXTRACT INSTALLER PAYLOAD ===' | Add-Content $report
+          & $seven x $installer.FullName "-o$inner" -y 2>&1 | Add-Content $report
+          '=== COMPILER EXECUTABLE CANDIDATES ===' | Add-Content $report
+          $candidates = Get-ChildItem $inner -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(arm-none-symbianelf-(gcc|g\+\+)|gcc|g\+\+)\.exe$' }
+          $candidates | Select-Object -ExpandProperty FullName | Add-Content $report
+          '=== BIN DIRECTORIES ===' | Add-Content $report
+          Get-ChildItem $inner -Recurse -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'bin' } | Select-Object -ExpandProperty FullName | Add-Content $report
+          Get-Content $report
+          if (!$candidates) {
+            Write-Host 'Installer payload did not expose compiler binaries through 7-Zip extraction.'
+            exit 0
+          }
+          foreach ($compiler in $candidates) {
+            '=== COMPILER VERSION: ' + $compiler.FullName + ' ===' | Add-Content $report
+            & $compiler.FullName --version 2>&1 | Add-Content $report
+          }
+          Get-Content $report
 
-          7z x "$RUNNER_TEMP/symbian3-sdk.zip" -o"$work/outer" -y > "$RUNNER_TEMP/outer-extract.log" 2>&1 || true
-
-          {
-            echo "=== OUTER ZIP TOP-LEVEL FILES ==="
-            find "$work/outer" -maxdepth 3 -type f -printf '%P (%s bytes)\n' | sort
-            echo
-            echo "=== GCCE README CONTENT ==="
-            readme="$(find "$work/outer" -type f -iname 'GCCE_readme.txt' -print -quit)"
-            if [ -n "$readme" ]; then
-              echo "README_PATH=$readme"
-              cat "$readme"
-            else
-              echo "GCCE_readme.txt not found"
-            fi
-            echo
-            echo "=== TOOLCHAIN / COMPILER DIRECTORY NAMES ==="
-            find "$work/outer" -type d | grep -Ei 'toolchain|gcce|gcc|arm|symbian' | head -300 || true
-            echo
-            echo "=== ALL CAB FILES ==="
-            find "$work/outer" -type f -iname '*.cab' -printf '%p (%s bytes)\n' | sort
-          } > "$report" 2>&1
-
-          while IFS= read -r cab; do
-            [ -n "$cab" ] || continue
-            tag="$(basename "$cab" | tr -cd '[:alnum:]_.-')"
-            out="$work/cab-extracted/$tag"
-            mkdir -p "$out"
-            {
-              echo
-              echo "=== CAB: $cab ==="
-              file "$cab"
-              echo "--- 7z listing ---"
-              7z l -slt "$cab"
-              echo "--- 7z extraction ---"
-              7z x "$cab" -o"$out" -y
-              echo "--- cabextract ---"
-              cabextract -d "$out" "$cab"
-              echo "--- unshield listing ---"
-              unshield l "$cab"
-            } >> "$report" 2>&1 || true
-          done < <(find "$work/outer" -type f -iname '*.cab' | sort)
-
-          {
-            echo
-            echo "=== GCCE / ARM / SBS FILE MATCHES ==="
-            find "$work" -type f | grep -Ei 'gcc|g\+\+|gcce|arm-none-symbian|sbs|symbian-adt|eabi' | head -1000 || true
-            echo
-            echo "=== TOTAL FILES ==="
-            find "$work" -type f | wc -l
-            echo
-            echo "=== TOTAL SIZE ==="
-            du -sh "$work"
-          } >> "$report"
-
-          cat "$report"
-
-      - name: Upload SDK inspection report
+      - name: Upload GCCE installer report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Symbian3-SDK-Installer-Inspection
-          path: |
-            ${{ runner.temp }}/gcce-payload-report.txt
-            ${{ runner.temp }}/outer-extract.log
+          name: GCCE-4.4.1-Installer-Probe
+          path: ${{ runner.temp }}/gcce-installer-report.txt
           if-no-files-found: warn
