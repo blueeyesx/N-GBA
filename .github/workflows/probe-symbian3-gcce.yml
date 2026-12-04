@@ -49,6 +49,9 @@ jobs:
           if test -f "$readme"; then
             echo '=== GCCE README ===' | tee -a "$report"
             cat "$readme" | tee -a "$report"
+          else
+            echo 'GCCE_readme.txt NOT FOUND at expected path' | tee -a "$report"
+            find "$payload" -iname '*gcce*readme*' -print | tee -a "$report"
           fi
 
           installer="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2008-q3-67.exe"
@@ -59,13 +62,13 @@ jobs:
 
           echo '=== 2008 INSTALLER FORMAT ===' | tee -a "$report"
           file "$installer" | tee -a "$report"
-          7z l -slt "$installer" 2>&1 | grep -E '^(Path =|Type =|Physical Size =|Method =|Headers Size =|Offset =|WARNINGS:|ERRORS:|Everything is Ok)' | head -80 | tee -a "$report" || true
+          7z l -slt "$installer" 2>&1 | head -120 | tee -a "$report" || true
 
           echo '=== EXTRACT 2008 INSTALLER ===' | tee -a "$report"
-          7z x "$installer" "-o$installer_out" -y 2>&1 | tail -40 | tee -a "$report" || true
+          7z x "$installer" "-o$installer_out" -y 2>&1 | tail -60 | tee -a "$report" || true
 
           echo '=== COMPILER CANDIDATES ===' | tee -a "$report"
-          find "$installer_out" -type f \( -iname '*gcc*' -o -iname '*g++*' -o -iname '*symbianelf*' -o -iname 'as' -o -iname 'ld' \) -printf '%p (%s bytes)\n' | head -200 | tee -a "$report" || true
+          find "$installer_out" -type f \( -iname '*gcc*' -o -iname '*g++*' -o -iname '*symbianelf*' -o -iname 'as' -o -iname 'ld' \) -printf '%p (%s bytes)\n' | head -250 | tee -a "$report" || true
 
           echo '=== EXECUTABLE / TOOLCHAIN DIRECTORIES ===' | tee -a "$report"
           find "$installer_out" -type d \( -iname 'bin' -o -iname '*symbian*' \) -print | head -100 | tee -a "$report" || true
