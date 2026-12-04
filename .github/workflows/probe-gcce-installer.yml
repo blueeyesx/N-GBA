@@ -1,0 +1,51 @@
+name: Probe GCCE 4.4-172 Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/probe-gcce-installer.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download GCCE 4.4-172 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://katastrophos.net/symbian/mirrors/nokia/symbian-adt-4.4-172-arm-none-symbianelf.bin"
+          mkdir -p "$RUNNER_TEMP/gcce"
+          cd "$RUNNER_TEMP/gcce"
+          curl -fL --retry 3 "$URL" -o gcce-installer.bin
+          echo "=== Size ==="
+          stat -c '%n %s bytes' gcce-installer.bin
+          echo
+          echo "=== SHA-256 ==="
+          sha256sum gcce-installer.bin
+          echo "Expected: 0b1f9b253af7f717ea079d28e759666f3eada644525f7c012c5dbfe1ee0dc2c5"
+          echo
+          echo "=== File type ==="
+          file gcce-installer.bin
+          echo
+          echo "=== First 64 bytes ==="
+          xxd -l 64 gcce-installer.bin
+          echo
+          echo "=== 7-Zip listing attempt ==="
+          7z l gcce-installer.bin 2>&1 | head -100 || true
+          echo
+          echo "=== Embedded toolchain identifiers ==="
+          strings -a gcce-installer.bin | grep -Ei -m 80 'arm-none-symbianelf|GCCE|4\.4\.1|CodeSourcery|install|symbian' || true
+          cp gcce-installer.bin "$RUNNER_TEMP/gcce-installer.bin"
+
+      - name: Upload GCCE installer for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: GCCE-4.4-172-Installer-Inspection
+          path: ${{ runner.temp }}/gcce-installer.bin
+          if-no-files-found: error
