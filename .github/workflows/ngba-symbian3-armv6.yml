@@ -20,7 +20,7 @@ jobs:
       - name: Install archive and binary inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y unshield p7zip-full file binutils perl
+          sudo apt-get install -y unshield p7zip-full file binutils perl wine
 
       - name: Download and verify the exact Nokia Symbian^3 SDK
         shell: bash
@@ -111,6 +111,31 @@ jobs:
               find "$dest/toolchain" -type f -iname 'README*symbianelf*' -exec sh -c 'echo "### $1"; cat "$1"' _ {} \; | head -80
             } | tee -a "$report"
           done < <(find "$payload" -type f \( -iname '*arm-none-symbianelf*.exe' -o -iname '*symbian-adt*.exe' \) | sort)
+
+          echo | tee -a "$report"
+          echo '=== GCCE 4.4.1 ARMv6 COMPILER SMOKE TEST ===' | tee -a "$report"
+          gxx="$(find "$work/installer-3/toolchain" -type f -iname '*g++.exe' -print -quit)"
+          test -n "$gxx"
+          bindir="$(dirname "$gxx")"
+          mkdir -p "$work/smoke" "$RUNNER_TEMP/wine-prefix"
+          cat > "$work/smoke/ngba_probe.cpp" <<'CPP'
+          extern "C" int ngba_armv6_probe(int a, int b) {
+              return a + b;
+          }
+          CPP
+          export WINEPREFIX="$RUNNER_TEMP/wine-prefix"
+          export WINEDEBUG=-all
+          export PATH="$bindir:$PATH"
+          {
+            echo "GXX=$gxx"
+            wine "$gxx" --version
+            echo '--- Compile C++ source to ARMv6 assembly ---'
+            wine "$gxx" -v -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.s" "$work/smoke/ngba_probe.cpp"
+            test -s "$work/smoke/ngba_probe.s"
+            echo '--- Assembly output ---'
+            sed -n '1,100p' "$work/smoke/ngba_probe.s"
+            echo 'GCCE_ARMV6_COMPILE_SMOKE_TEST=PASS'
+          } 2>&1 | tee -a "$report"
 
           echo
           echo "Validation report: $report"
