@@ -141,3 +141,25 @@ Keterbatasan: belum dikompilasi/diuji di sini (tidak ada SDK Symbian dan
 jaringan) dan belum diuji di E6 asli. Setelah build, pastikan daftar DLL di
 log "Inspect E32 executable" tidak memuat mediaclientaudiostream.dll.
 Untuk mencoba suara lagi: Run workflow, centang `audio`.
+
+## Pembaruan 8: suara dibangun sebagai varian terpisah
+Emulasi suara (APU), volume dan mono/stereo sudah ada sejak Pembaruan 6; yang
+belum ada di build V7C hanya keluaran ke speaker (dimatikan di Pembaruan 7
+karena aplikasi tidak bisa dibuka setelah .exe mengimpor
+`mediaclientaudiostream.dll`).
+
+Perubahan: workflow kini membangun DUA varian sekaligus, tanpa input manual.
+- `N-GBA-Nokia-E6-Symbian-Anna-ARMv6-SUARA`  -> berkas `N-GBA-E6-SUARA.sis`
+  (keluaran suara CMdaAudioOutputStream aktif).
+- `N-GBA-Nokia-E6-Symbian-Anna-ARMv6-SENYAP` -> berkas `N-GBA-E6-SENYAP.sis`
+  (sama dengan V7C, tanpa impor audio; dipakai bila SUARA tidak mau dibuka).
+- Tiap artifact memuat `imports-<varian>.txt` (daftar DLL impor). Bila varian
+  SUARA gagal dibangun, workflow mengulang tanpa audio dan menaruh
+  `AUDIO-GAGAL.txt` di artifact.
+
+Cara menguji di E6: hapus N-GBA lama, pasang SUARA, mainkan game, buka
+PENGATURAN > SUARA. Jika ikon tidak membuka apa pun, hapus lalu pasang SENYAP
+dan kirim `imports-SUARA.txt` serta `ngba-e32-inspection.txt` varian SUARA.
+
+Belum diuji di sini: kompilasi dengan SDK Symbian dan suara di E6 asli (tidak
+ada SDK/jaringan). Tes APU di PC (`tests/host_core/run.sh`) lulus semua.
