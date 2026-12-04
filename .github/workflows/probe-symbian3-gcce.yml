@@ -12,84 +12,88 @@ permissions:
 
 jobs:
   probe:
-    name: Inspect InstallShield SDK payload
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Inspect GCCE 4.4.1 package contents
+    runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
-      - name: Install archive inspection tools
+      - name: Download mirrored SDK
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y p7zip-full unshield
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
+          $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if (!(Test-Path $zip) -or (Get-Item $zip).Length -lt 800MB) {
+            throw "SDK archive download is incomplete."
+          }
+          Get-Item $zip | Format-List FullName,Length
 
-      - name: Download and inspect SDK installer
-        shell: bash
+      - name: Extract installer CAB and inventory toolchain
+        shell: pwsh
         run: |
-          set -euo pipefail
-          URL="https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
-          WORK="$RUNNER_TEMP/sdk-probe"
-          mkdir -p "$WORK"
-          curl -fL "$URL" -o "$WORK/sdk.zip"
-          test "$(stat -c%s "$WORK/sdk.zip")" -gt 800000000
-          cd "$WORK"
-          7z x sdk.zip -y
-          REPORT="$RUNNER_TEMP/gcce-payload-report.txt"
-          {
-            echo "=== SDK archive ==="
-            stat -c 'ZIP size: %s bytes' sdk.zip
-            echo
-            echo "=== GCCE readme ==="
-            if [ -f GCCE_readme.txt ]; then cat GCCE_readme.txt; else echo "GCCE_readme.txt missing"; fi
-            echo
-            echo "=== InstallShield tool version ==="
-            unshield -V || true
-            echo
-            echo "=== Cabinet/header inventory ==="
-            ls -lh data*.cab data*.hdr 2>/dev/null || true
-            echo
-            echo "=== List data1.cab (with data1.hdr alongside) ==="
-            if [ -f data1.cab ]; then unshield -D 2 l data1.cab 2>&1 || true; fi
-            echo
-            echo "=== List data2.cab (with data1.hdr alongside) ==="
-            if [ -f data2.cab ]; then unshield -D 2 l data2.cab 2>&1 || true; fi
-            echo
-            echo "=== Extract data1.cab ==="
-            if [ -f data1.cab ]; then mkdir -p extract-data1; unshield -D 2 -d extract-data1 x data1.cab 2>&1 || true; fi
-            echo
-            echo "=== Extract data2.cab ==="
-            if [ -f data2.cab ]; then mkdir -p extract-data2; unshield -D 2 -d extract-data2 x data2.cab 2>&1 || true; fi
-            echo
-            echo "=== GCCE / SBSv2 files found ==="
-            find extract-data1 extract-data2 -type f 2>/dev/null | grep -Ei '(^|/)(arm-none-symbianelf-(gcc|g\+\+|ld)|gcc(\.exe)?|g\+\+(\.exe)?|sbs(\.bat)?|abld(\.bat)?)(/|$)|gcce|symbian.*(gcc|sbs)' || true
-            echo
-            echo "=== GCCE installer candidates ==="
-            find extract-data2 -type f -iname '*symbian*adt*' -o -iname '*gcce*.exe' 2>/dev/null | head -80
-            INSTALLER="extract-data2/CPP_Toolchain/epoc32/tools/distrib/symbian-adt-4.4-172-arm-none-symbianelf.exe"
-            if [ -f "$INSTALLER" ]; then
-              echo
-              echo "=== GCCE 4.4-172 installer metadata ==="
-              file "$INSTALLER"
-              stat -c 'Installer size: %s bytes' "$INSTALLER"
-              echo
-              echo "=== 7-Zip installer listing ==="
-              7z l "$INSTALLER" 2>&1 | head -240 || true
-              echo
-              echo "=== Attempt installer payload extraction ==="
-              mkdir -p gcc-adt-extracted
-              7z x "$INSTALLER" -ogcc-adt-extracted -y 2>&1 | tail -100 || true
-              echo
-              echo "=== Compiler payload candidates after installer extraction ==="
-              find gcc-adt-extracted -type f 2>/dev/null | grep -Ei '(arm-none-symbianelf|/gcc(\.exe)?$|/g\+\+(\.exe)?$|/ld(\.exe)?$|/as(\.exe)?$|readme|license)' | head -240 || true
-            fi
-            echo
-            echo "=== Extracted file counts ==="
-            find extract-data1 extract-data2 -type f 2>/dev/null | wc -l
-          } | tee "$REPORT"
+          $ErrorActionPreference = "Stop"
+          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+          if (!(Test-Path $sevenZip)) {
+            choco install 7zip -y --no-progress
+          }
+          if (!(Test-Path $sevenZip)) {
+            throw "7-Zip was not installed."
+          }
+
+          $work = "$env:RUNNER_TEMP\sdk-probe"
+          $outer = "$work\outer"
+          New-Item -ItemType Directory -Force -Path $outer | Out-Null
+          & $sevenZip x "$env:RUNNER_TEMP\symbian3-sdk.zip" "data2.cab" "-o$outer" -y
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract data2.cab from SDK ZIP." }
+
+          $cab = Join-Path $outer "data2.cab"
+          if (!(Test-Path $cab)) { throw "data2.cab was not found after extraction." }
+
+          # Use Windows' native Cabinet utility: some InstallShield CAB variants
+          # are extractable from the SDK installer but cannot be listed by 7-Zip.
+          $listing = & expand.exe -D $cab 2>&1
+          $listExitCode = $LASTEXITCODE
+          if ($listExitCode -ne 0) {
+            $listing | Set-Content "$env:RUNNER_TEMP\cab-list-error.txt"
+            throw "Windows expand.exe could not inspect data2.cab (exit $listExitCode)."
+          }
+
+          $patterns = @(
+            "arm-none-symbianelf-g++.exe",
+            "arm-none-symbianelf-gcc.exe",
+            "arm-none-symbianelf-ld.exe",
+            "gcc.exe",
+            "g++.exe",
+            "sbs.bat",
+            "sbs.exe",
+            "gcce.xml",
+            "gcce_4_4_1_howto.txt",
+            "symbian-adt-4.4-172"
+          )
+
+          $matches = foreach ($line in $listing) {
+            foreach ($pattern in $patterns) {
+              if ($line -match [regex]::Escape($pattern)) {
+                $line
+                break
+              }
+            }
+          }
+
+          $report = @()
+          $report += "=== GCCE / SBSv2 payload matches ==="
+          if ($matches) { $report += $matches } else { $report += "No exact filename matches found; inspect full listing." }
+          $report += ""
+          $report += "=== CAB listing summary ==="
+          $report += ($listing | Select-Object -First 80)
+          $report | Set-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
+          Get-Content "$env:RUNNER_TEMP\gcce-payload-report.txt"
 
       - name: Upload SDK payload inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Symbian3-SDK-GCCE-InstallShield-Inventory
+          name: Symbian3-SDK-GCCE-Payload-Inventory
           path: ${{ runner.temp }}/gcce-payload-report.txt
           if-no-files-found: warn
