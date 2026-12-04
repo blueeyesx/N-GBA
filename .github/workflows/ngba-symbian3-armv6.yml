@@ -142,13 +142,14 @@ jobs:
 
           echo | tee -a "$report"
           echo '=== N-GBA SYMBIAN SOURCE COMPILE TEST ===' | tee -a "$report"
-          sdk="$payload/CPP_Toolchain"
-          include="$sdk/epoc32/include"
-          gcce_header="$(find "$sdk/epoc32" -type f -path '*/gcce/gcce.h' -print -quit)"
+          toolchain="$payload/CPP_Toolchain"
+          api="$payload/CPP_API"
+          include="$api/epoc32/include"
+          gcce_header="$(find "$include" -type f -path '*/gcce/gcce.h' -print -quit)"
           echo "GCCE_HEADER=$gcce_header" | tee -a "$report"
           if test -z "$gcce_header"; then
             echo 'ERROR: gcce.h was not found in extracted SDK epoc32 tree.' | tee -a "$report"
-            find "$sdk/epoc32/include" -maxdepth 4 -type f -iname '*gcce*' -print | head -100 | tee -a "$report"
+            find "$api/epoc32/include" -maxdepth 5 -type f -iname '*gcce*' -print | head -100 | tee -a "$report"
             exit 1
           fi
           mkdir -p "$work/ngba-objects"
