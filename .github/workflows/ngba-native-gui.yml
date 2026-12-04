@@ -1,14 +1,9 @@
 
-# Build trigger: verify the latest N-GBA v6 source and SIS packaging.
+# Build trigger: verify the latest N-GBA source (varian SUARA + SENYAP) and SIS packaging.
 name: N-GBA - Nokia E6 Native GUI
 
 on:
   workflow_dispatch:
-    inputs:
-      audio:
-        description: "Aktifkan keluaran suara (CMdaAudioOutputStream). Bawaan: false"
-        type: boolean
-        default: false
   push:
     paths:
       - "src/app.cc"
@@ -40,7 +35,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Nokia E6 - Symbian Anna ARMv6
+    name: Build Nokia E6 - ${{ matrix.variant }}
     runs-on: ubuntu-24.04
 
     strategy:
@@ -48,6 +43,13 @@ jobs:
       matrix:
         include:
           - target: Nokia-E6-Symbian-Anna-ARMv6
+            variant: SUARA
+            audio: true
+            architecture: armv6
+            legacy: false
+          - target: Nokia-E6-Symbian-Anna-ARMv6
+            variant: SENYAP
+            audio: false
             architecture: armv6
             legacy: false
 
@@ -251,7 +253,7 @@ jobs:
       - name: Configure CMake
         shell: bash
         env:
-          WITH_AUDIO: ${{ inputs.audio }}
+          WITH_AUDIO: ${{ matrix.audio }}
         run: |
           set -e
 
@@ -460,6 +462,8 @@ jobs:
           PYFIX
 
             rm -rf "$PROJECT/.symbian/build"
+            echo "AUDIO GAGAL DIBANGUN - varian ini SENYAP. Lihat build-first-try.log" \
+              > "$RUNNER_TEMP/AUDIO-GAGAL.txt"
             RC=0
             symbian app build --project "$PROJECT" || RC=$?
           fi
@@ -500,9 +504,9 @@ jobs:
 
           echo "== DLL yang diimpor .exe =="
           grep -E '^\s+Dll:' "$RUNNER_TEMP/ngba-e32-inspection.txt" \
-            | sort -u
+            | sort -u | tee "$RUNNER_TEMP/imports-${{ matrix.variant }}.txt"
 
-          if [ "${{ inputs.audio }}" != "true" ] && \
+          if [ "${{ matrix.audio }}" != "true" ] && \
              grep -qi 'mediaclientaudiostream' \
                "$RUNNER_TEMP/ngba-e32-inspection.txt"; then
             echo "ERROR: .exe masih mengimpor mediaclientaudiostream.dll."
@@ -534,7 +538,8 @@ jobs:
             exit 1
           fi
 
-          ls -lh "$SIS"
+          cp "$SIS" "$OUT/N-GBA-E6-${{ matrix.variant }}.sis"
+          ls -lh "$OUT"
 
       - name: Inspect SIS
         shell: bash
@@ -550,7 +555,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv6
+          name: N-GBA-Nokia-E6-Symbian-Anna-ARMv6-${{ matrix.variant }}
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/ngba_native_gui/.symbian/build/
@@ -558,3 +563,5 @@ jobs:
             ${{ runner.temp }}/ngba-e32-inspection.txt
             ${{ runner.temp }}/ngba-sis-inspection.txt
             ${{ runner.temp }}/build-first-try.log
+            ${{ runner.temp }}/imports-${{ matrix.variant }}.txt
+            ${{ runner.temp }}/AUDIO-GAGAL.txt
