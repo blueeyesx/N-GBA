@@ -1,4 +1,4 @@
-# Probe the original Nokia Symbian^3 SDK v1.0 archive before selecting its compiler/build procedure.
+# Inspect the original Nokia Symbian^3 SDK v1.0 installer payload before choosing its build procedure.
 name: N-GBA - Symbian^3 SDK v1.0 Probe
 
 on:
@@ -12,15 +12,15 @@ permissions:
 
 jobs:
   sdk-probe:
-    name: Inspect Symbian^3 SDK v1.0 (March 2011)
+    name: Inspect Symbian^3 SDK v1.0 installer payload
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Checkout N-GBA
         uses: actions/checkout@v4
 
-      - name: Download and verify the exact SDK release asset
+      - name: Download and verify exact SDK Release asset
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -29,70 +29,65 @@ jobs:
           $expected = "8838d687f0f80146338ca851185bb94700200be3bd32127b074201c76824b1d3"
 
           Invoke-WebRequest -Uri $url -OutFile $archive
-          if (!(Test-Path $archive) -or (Get-Item $archive).Length -lt 800MB) {
-            throw "SDK archive is missing or unexpectedly small."
+          if (!(Test-Path $archive) -or (Get-Item $archive).Length -ne 866381862) {
+            throw "SDK archive size does not match the Release asset."
           }
 
           $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          Write-Host "SDK archive: $archive"
-          Write-Host "Size bytes: $((Get-Item $archive).Length)"
-          Write-Host "SHA256: $actual"
-          if ($actual -ne $expected) {
-            throw "SDK SHA256 does not match the published Release asset."
-          }
+          Write-Host "SDK bytes: $((Get-Item $archive).Length)"
+          Write-Host "SDK SHA256: $actual"
+          if ($actual -ne $expected) { throw "SDK SHA256 mismatch." }
 
-          "SDK_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SDK_ARCHIVE=$archive" | Out-File $env:GITHUB_ENV -Append
 
-      - name: List SDK archive contents
+      - name: Extract outer ZIP installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $listing = Join-Path $env:RUNNER_TEMP "symbian3-sdk-archive-list.txt"
-          7z l -slt "$env:SDK_ARCHIVE" | Out-File -FilePath $listing -Encoding utf8
-          if ($LASTEXITCODE -ne 0) { throw "Could not read SDK ZIP directory." }
-          Get-Content $listing -TotalCount 180
-          "SDK_LISTING=$listing" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $root = Join-Path $env:RUNNER_TEMP "symbian3-sdk-installer"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          7z x "$env:SDK_ARCHIVE" "-o$root" -y
+          if ($LASTEXITCODE -ne 0) { throw "Outer ZIP extraction failed." }
 
-      - name: Extract SDK and identify build tools
+          Get-Content (Join-Path $root "GCCE_readme.txt")
+          Get-Content (Join-Path $root "releasenotes.txt") -TotalCount 180
+          "SDK_INSTALLER_ROOT=$root" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Inspect InstallShield CAB payload
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = Join-Path $env:RUNNER_TEMP "symbian3-sdk-extracted"
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          7z x "$env:SDK_ARCHIVE" "-o$root" -y | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "SDK extraction failed." }
+          $root = $env:SDK_INSTALLER_ROOT
+          $cab = Join-Path $root "data2.cab"
+          $listing = Join-Path $env:RUNNER_TEMP "symbian3-sdk-data2-list.txt"
 
-          $inventory = Join-Path $env:RUNNER_TEMP "symbian3-sdk-tool-inventory.txt"
-          $patterns = @(
-            "setup.exe", "devices.exe", "bldmake.bat", "abld.bat",
-            "sbs.bat", "sbs.exe", "make.exe", "gcc.exe", "arm-none-symbianelf-g++.exe",
-            "arm-none-symbianelf-gcc.exe", "epoc32\tools\mifconv.exe",
-            "epoc32\release\winscw", "epoc32\release\gcce"
-          )
+          7z l -slt "$cab" | Out-File $listing -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect data2.cab." }
 
-          "Extracted root: $root" | Set-Content $inventory
-          "Top-level entries:" | Add-Content $inventory
-          Get-ChildItem $root -Force | Select-Object Mode,Length,Name |
-            Format-Table -AutoSize | Out-String | Add-Content $inventory
+          $payload = Join-Path $env:RUNNER_TEMP "symbian3-sdk-cab-payload"
+          New-Item -ItemType Directory -Force $payload | Out-Null
+          7z x "$cab" "-o$payload" -y
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract data2.cab payload." }
 
-          "Build/install candidates:" | Add-Content $inventory
-          foreach ($pattern in $patterns) {
-            Get-ChildItem $root -Recurse -Force -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -match [regex]::Escape(($pattern -replace "\\","\").Split("\")[-1]) } |
-              Select-Object -ExpandProperty FullName |
-              Add-Content $inventory
-          }
+          $inventory = Join-Path $env:RUNNER_TEMP "symbian3-sdk-payload-inventory.txt"
+          $files = Get-ChildItem $payload -Recurse -File -ErrorAction Stop
+          "Payload root: $payload" | Set-Content $inventory
+          "Total extracted files: $($files.Count)" | Add-Content $inventory
+          "Compiler/build candidates:" | Add-Content $inventory
+          $files | Where-Object {
+            $_.Name -match '(?i)(gcc|g\+\+|armcc|armcpp|make|abld|bldmake|sbs|mifconv|devices|setup|perl|epocroot|gcce)' -or
+            $_.FullName -match '(?i)epoc32|gcce|winscw|tools'
+          } | Select-Object -ExpandProperty FullName | Add-Content $inventory
 
-          Get-Content $inventory
-          "SDK_EXTRACTED=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "SDK_INVENTORY=$inventory" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-Content $inventory -TotalCount 300
+          "SDK_CAB_PAYLOAD=$payload" | Out-File $env:GITHUB_ENV -Append
 
-      - name: Upload SDK inspection report
+      - name: Upload SDK installer and toolchain inspection
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Symbian3-SDK-v1-Inspection
+          name: N-GBA-Symbian3-SDK-v1-Toolchain-Inspection
           if-no-files-found: warn
           path: |
-            ${{ runner.temp }}/symbian3-sdk-archive-list.txt
-            ${{ runner.temp }}/symbian3-sdk-tool-inventory.txt
+            ${{ runner.temp }}/symbian3-sdk-data2-list.txt
+            ${{ runner.temp }}/symbian3-sdk-payload-inventory.txt
