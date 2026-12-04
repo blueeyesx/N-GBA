@@ -5,6 +5,8 @@
 #include "gba_memory.h"
 #include "gba_ppu.h"
 #include "gba_screen_view.h"
+#include "gba_apu.h"
+#include "audio_out.h"
 
 #include <e32base.h>
 #include <e32std.h>
@@ -15,7 +17,8 @@
 namespace {
 
 const TInt KMainMenuCount = 8;
-const TInt KSettingsMenuCount = 3;
+const TInt KSettingsMenuCount = 4;
+const TInt KSoundMenuCount = 4;
 const TInt KLanguageMenuCount = 4;
 const TInt KFontMenuCount = 4;
 const TInt KLogMenuCount = 2;
@@ -26,6 +29,14 @@ const TInt KCpuTimerInterval = 16000;
 
 // Satu frame GBA = 280896 siklus / 16.78 MHz = 16743 mikrodetik.
 const TInt KFrameMicroSeconds = 16743;
+
+// Pengaturan suara (disimpan di C:\\Data\\N-GBA\\).
+TInt gSoundOn = 1;     // 0/1
+TInt gVolume = 80;     // 0..100
+TInt gStereo = 1;      // 1 = stereo, 0 = mono
+TBool gAudioReported = EFalse;
+char gSoundText[KSoundMenuCount][40];
+char gSoundMessage[48];
 
 // Tombol GBA yang sedang ditekan (keyboard fisik dan sentuhan).
 TUint16 gGameKeyMask = 0;
@@ -152,7 +163,8 @@ enum TMenuPage {
     EFontPage,
     ERomPage,
     EGamePage,
-    ELogPage
+    ELogPage,
+    ESoundPage
 };
 
 const TUint KBackground = 0x00080D18;
@@ -166,6 +178,9 @@ const TInt KMenuTop = 72;
 _LIT(KLanguageFolder, "C:\\Data\\N-GBA\\");
 _LIT(KLanguageFile, "C:\\Data\\N-GBA\\language.dat");
 _LIT(KFontFile, "C:\\Data\\N-GBA\\font.dat");
+_LIT(KSoundOnFile, "C:\\Data\\N-GBA\\sound_on.dat");
+_LIT(KVolumeFile, "C:\\Data\\N-GBA\\volume.dat");
+_LIT(KStereoFile, "C:\\Data\\N-GBA\\stereo.dat");
 
 _LIT(KLogFolder, "E:\\GBA\\");
 _LIT(KLogFile, "E:\\GBA\\ngba.log");
@@ -848,6 +863,202 @@ void StopCpuTimer(
 }
 
 // --------------------------------------------------
+// SUARA
+// --------------------------------------------------
+
+void CopyText(char* dest, TInt& pos, const char* text)
+{
+    while (*text != '\0' && pos < 38) {
+        dest[pos++] = *text++;
+    }
+
+    dest[pos] = '\0';
+}
+
+void AppendNumber(char* dest, TInt& pos, TInt value)
+{
+    char digits[12];
+    TInt count = 0;
+
+    if (value <= 0) {
+        digits[count++] = '0';
+    }
+
+    while (value > 0 && count < 10) {
+        digits[count++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    }
+
+    while (count > 0 && pos < 38) {
+        dest[pos++] = digits[--count];
+    }
+
+    dest[pos] = '\0';
+}
+
+// Menyusun teks baris halaman Suara sesuai nilai saat ini.
+const char* SoundText(TInt index, TBool indonesian)
+{
+    char* out = gSoundText[index];
+    TInt pos = 0;
+    out[0] = '\0';
+
+    if (index == 0) {
+        CopyText(out, pos, indonesian ? "SUARA: " : "SOUND: ");
+        CopyText(out, pos, gSoundOn
+            ? (indonesian ? "HIDUP" : "ON")
+            : (indonesian ? "MATI" : "OFF"));
+    }
+    else if (index == 1) {
+        CopyText(out, pos, "VOLUME: ");
+        AppendNumber(out, pos, gVolume);
+        CopyText(out, pos, "%  ");
+
+        for (TInt i = 0; i < 10; ++i) {
+            CopyText(out, pos, (i < gVolume / 10) ? "#" : "-");
+        }
+    }
+    else if (index == 2) {
+        CopyText(out, pos, indonesian ? "KELUARAN: " : "OUTPUT: ");
+        CopyText(out, pos, gStereo ? "STEREO" : "MONO");
+    }
+    else {
+        CopyText(out, pos, indonesian ? "KEMBALI" : "BACK");
+    }
+
+    return out;
+}
+
+// Pesan di bawah layar setelah pengaturan suara berubah.
+const char* SoundMessage(TInt index, TBool indonesian)
+{
+    TInt pos = 0;
+    gSoundMessage[0] = '\0';
+
+    if (index == 1) {
+        CopyText(gSoundMessage, pos, "VOLUME ");
+        AppendNumber(gSoundMessage, pos, gVolume);
+        CopyText(gSoundMessage, pos, "%");
+    }
+    else if (index == 2) {
+        CopyText(gSoundMessage, pos, gStereo
+            ? (indonesian ? "KELUARAN STEREO" : "STEREO OUTPUT")
+            : (indonesian ? "KELUARAN MONO" : "MONO OUTPUT"));
+    }
+    else if (!NgbaAudioOutBackendAvailable()) {
+        CopyText(gSoundMessage, pos, indonesian
+            ? "SUARA AKTIF, TANPA KELUARAN DI BUILD INI"
+            : "SOUND ON, NO OUTPUT IN THIS BUILD");
+    }
+    else {
+        CopyText(gSoundMessage, pos, gSoundOn
+            ? (indonesian ? "SUARA HIDUP" : "SOUND ON")
+            : (indonesian ? "SUARA MATI" : "SOUND OFF"));
+    }
+
+    return gSoundMessage;
+}
+
+void LoadSoundSettings()
+{
+    gSoundOn = LoadByteSetting(KSoundOnFile, 1, 0, 1);
+    gVolume = LoadByteSetting(KVolumeFile, 80, 0, 100);
+    gStereo = LoadByteSetting(KStereoFile, 1, 0, 1);
+
+    NgbaApuSetVolume(gVolume);
+    NgbaApuSetStereo(gStereo != 0);
+}
+
+void SaveSoundSettings()
+{
+    SaveByteSetting(KSoundOnFile, gSoundOn);
+    SaveByteSetting(KVolumeFile, gVolume);
+    SaveByteSetting(KStereoFile, gStereo);
+
+    NgbaApuSetVolume(gVolume);
+    NgbaApuSetStereo(gStereo != 0);
+}
+
+// Mengubah satu baris pengaturan suara. aDirection: +1 / -1 (kiri/kanan)
+// atau 0 (Enter: menggilir nilai).
+void ChangeSound(TInt index, TInt direction)
+{
+    if (index == 0) {
+        gSoundOn = gSoundOn ? 0 : 1;
+    }
+    else if (index == 1) {
+        if (direction == 0) {
+            gVolume = (gVolume >= 100) ? 0 : gVolume + 20;
+        }
+        else {
+            gVolume += direction * 10;
+
+            if (gVolume < 0) gVolume = 0;
+            if (gVolume > 100) gVolume = 100;
+        }
+    }
+    else if (index == 2) {
+        gStereo = gStereo ? 0 : 1;
+    }
+
+    SaveSoundSettings();
+}
+
+// Dipanggil saat game dimulai: buka keluaran audio bila suara hidup.
+void AudioGameStart()
+{
+    NgbaApuFlush();
+    gAudioReported = EFalse;
+
+    if (!gSoundOn) {
+        NgbaApuSetOutputActive(EFalse);
+        return;
+    }
+
+    const TInt error = NgbaAudioOutStart();
+
+    if (error == KErrNone) {
+        NgbaApuSetOutputActive(ETrue);
+        LogMessage(_L("AUDIO OUTPUT STARTED"));
+    }
+    else {
+        NgbaApuSetOutputActive(EFalse);
+
+        TBuf<64> entry;
+        entry.Copy(_L("AUDIO OUTPUT UNAVAILABLE, ERROR: "));
+        entry.AppendNum(error);
+        LogMessage(entry);
+    }
+}
+
+// Dipanggil saat game dijeda/ditutup.
+void AudioGameStop()
+{
+    NgbaApuSetOutputActive(EFalse);
+    NgbaAudioOutStop();
+    NgbaApuFlush();
+}
+
+// Dipanggil berkala saat game berjalan: matikan pembuatan sampel bila
+// thread audio gagal (hemat CPU) dan catat sebabnya sekali saja.
+void AudioPoll()
+{
+    if (gAudioReported || !NgbaApuOutputActive()) {
+        return;
+    }
+
+    if (NgbaAudioOutState() == ENgbaAudioFailed) {
+        gAudioReported = ETrue;
+        NgbaApuSetOutputActive(EFalse);
+
+        TBuf<64> entry;
+        entry.Copy(_L("AUDIO OUTPUT FAILED, ERROR: "));
+        entry.AppendNum(NgbaAudioOutLastError());
+        LogMessage(entry);
+    }
+}
+
+// --------------------------------------------------
 // JUMLAH ITEM
 // --------------------------------------------------
 
@@ -856,6 +1067,7 @@ TInt MenuCount(TInt page, TInt romCount)
     if (page == ESettingsPage) return KSettingsMenuCount;
     if (page == ELanguagePage) return KLanguageMenuCount;
     if (page == EFontPage) return KFontMenuCount;
+    if (page == ESoundPage) return KSoundMenuCount;
     if (page == ELogPage) return KLogMenuCount;
     if (page == EGamePage) return 1;
 
@@ -909,6 +1121,7 @@ const char* MenuText(
             static const char* menu[] = {
                 "BAHASA",
                 "UKURAN FONT",
+                "SUARA",
                 "KEMBALI"
             };
             return menu[index];
@@ -917,9 +1130,14 @@ const char* MenuText(
         static const char* menu[] = {
             "LANGUAGE",
             "FONT SIZE",
+            "SOUND",
             "BACK"
         };
         return menu[index];
+    }
+
+    if (page == ESoundPage) {
+        return SoundText(index, indonesian);
     }
 
     if (page == ELanguagePage) {
@@ -1458,9 +1676,24 @@ void ActivateSelected(
                 ? "PILIH UKURAN FONT"
                 : "SELECT FONT SIZE";
         }
+        else if (selected == 2) {
+            page = ESoundPage;
+            selected = 0;
+            message = SoundMessage(0, indonesian);
+        }
         else {
             page = EMainPage;
             selected = 4;
+        }
+    }
+    else if (page == ESoundPage) {
+        if (selected <= 2) {
+            ChangeSound(selected, 0);
+            message = SoundMessage(selected, indonesian);
+        }
+        else {
+            page = ESettingsPage;
+            selected = 2;
         }
     }
     else if (page == ELanguagePage) {
@@ -1570,6 +1803,8 @@ void ActivateSelected(
                 page = EGamePage;
                 selected = 0;
 
+                AudioGameStart();
+
                 previousAddress = 0;
                 previousOpcode = 0;
                 hasPreviousInstruction = EFalse;
@@ -1656,6 +1891,10 @@ void GoBack(
         page = ESettingsPage;
         selected = 1;
     }
+    else if (page == ESoundPage) {
+        page = ESettingsPage;
+        selected = 2;
+    }
     else if (page == EGamePage) {
         page = ERomPage;
         selected = 0;
@@ -1715,6 +1954,7 @@ TInt RunWindowServer()
 
                 TInt languageMode = LoadLanguageMode();
                 TInt fontMode = LoadFontMode();
+                LoadSoundSettings();
 
                 TBool indonesian =
                     IsIndonesian(languageMode);
@@ -2011,6 +2251,24 @@ TInt RunWindowServer()
                                                 window.Invalidate();
                                             }
                                             else if (
+                                                page == ESoundPage &&
+                                                selected <= 2 &&
+                                                (key == EKeyLeftArrow ||
+                                                 key == EKeyRightArrow)
+                                            ) {
+                                                ChangeSound(
+                                                    selected,
+                                                    key == EKeyLeftArrow ? -1 : 1
+                                                );
+
+                                                message = SoundMessage(
+                                                    selected,
+                                                    indonesian
+                                                );
+
+                                                window.Invalidate();
+                                            }
+                                            else if (
                                                 key == EKeyEnter ||
                                                 key == EKeyDevice3
                                             ) {
@@ -2127,6 +2385,10 @@ TInt RunWindowServer()
                                                     running
                                                 );
 
+                                                if (oldPage == EGamePage) {
+                                                    AudioGameStop();
+                                                }
+
                                                 if (
                                                     cpuActive &&
                                                     (oldPage == EGamePage || page != ERomPage)
@@ -2138,6 +2400,7 @@ TInt RunWindowServer()
                                                     );
 
                                                     cpuActive = EFalse;
+                                                    AudioGameStop();
                                                     LogMessage(_L("CPU EXECUTION PAUSED"));
                                                 }
 
@@ -2228,6 +2491,11 @@ TInt RunWindowServer()
                                                 }
 
                                                 ++gFrameCount;
+
+                                                if ((gFrameCount % 60) == 0) {
+                                                    AudioPoll();
+                                                }
+
                                                 UpdateGameStatus(cpu);
 
                                                 if (gFrameCount == 30 || gFrameCount == 120 ||
@@ -2398,6 +2666,8 @@ TInt RunWindowServer()
             }
         }
     }
+
+    AudioGameStop();
 
     NgbaScreenViewShutdown();
     NgbaReleaseRom();

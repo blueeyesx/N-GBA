@@ -1,8 +1,8 @@
 #include "window_server.h"
 
-// Keep the Symbian GUI entry point on the process main thread.
-// Audio output remains disabled until its native Symbian lifecycle
-// can be integrated without affecting application startup.
+// Symbian Window Server dijalankan pada thread aplikasi utama.
+// Jangan membuat std::thread: target SDK Nokia E6 tidak memerlukan
+// thread tambahan untuk menjalankan event loop Window Server.
 int main()
 {
     return GuiWindowServerMain();

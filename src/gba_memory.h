@@ -121,4 +121,8 @@ void NgbaMemoryFlushSave();
 // Memajukan timer GBA sebanyak aCycles siklus CPU.
 void NgbaMemoryTickTimers(TInt aCycles);
 
+// DMA suara (timing "special"): mengisi ulang FIFO A (0) atau B (1)
+// dengan 4 word. Dipanggil oleh APU saat FIFO setengah kosong.
+void NgbaMemoryRunFifoDma(TInt aFifo);
+
 #endif // NGBA_GBA_MEMORY_H

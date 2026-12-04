@@ -1,7 +1,7 @@
 
 #include "gba_memory.h"
 #include "gba_ppu.h"
-#include "gba_audio.h"
+#include "gba_apu.h"
 
 #include <e32std.h>
 #include <f32file.h>
@@ -107,11 +107,6 @@ namespace
     TInt gRomSize = 0;
     TBool gReady = EFalse;
 
-    TBool IsAudioIoAddress(TUint32 aAddress)
-    {
-        return aAddress >= 0x04000060u && aAddress <= 0x0400009Fu;
-    }
-
     TBool IsPpuIoAddress(TUint32 aAddress)
     {
         return (
@@ -152,7 +147,6 @@ namespace
         gFlashBank = 0;
         gEepromAddrBits = 14;
         gEepromReadAddr = 0;
-        NgbaAudioReset();
 
         // KEYINPUT: aktif-rendah, 0x03FF = tidak ada tombol ditekan.
         gIo[0x130] = 0xFF;
@@ -170,6 +164,9 @@ namespace
             gTimerCounter[i] = 0;
             gTimerFrac[i] = 0;
         }
+
+        // Register suara (0x60-0xA7) dikelola oleh APU.
+        NgbaApuReset();
     }
 
     TUint8 ReadArray(
@@ -866,10 +863,11 @@ namespace
             if (IsPpuIoAddress(aAddress))
                 return NgbaPpuReadIo8(aAddress);
 
-            if (IsAudioIoAddress(aAddress))
-                return NgbaAudioReadIo8(aAddress);
-
             const TUint32 ioOffset = aAddress - KIoBase;
+
+            // Register suara dibaca dari APU.
+            if (ioOffset >= 0x60u && ioOffset < 0xA8u)
+                return NgbaApuRead8(ioOffset);
 
             // TMxCNT_L: baca nilai counter berjalan.
             if (ioOffset >= 0x100u && ioOffset < 0x110u &&
@@ -980,14 +978,6 @@ namespace
                 return;
             }
 
-            if (IsAudioIoAddress(aAddress))
-            {
-                const TUint32 audioOffset = aAddress - KIoBase;
-                gIo[audioOffset] = aValue;
-                NgbaAudioWriteIo8(aAddress, aValue);
-                return;
-            }
-
             const TUint32 ioOffset = aAddress - KIoBase;
 
             // KEYINPUT hanya-baca.
@@ -998,6 +988,13 @@ namespace
             if (ioOffset == 0x202u || ioOffset == 0x203u)
             {
                 gIo[ioOffset] &= static_cast<TUint8>(~aValue);
+                return;
+            }
+
+            // Register suara (PSG, Direct Sound, FIFO, wave RAM) -> APU.
+            if (ioOffset >= 0x60u && ioOffset < 0xA8u)
+            {
+                NgbaApuWrite8(ioOffset, aValue);
                 return;
             }
 
@@ -1233,11 +1230,7 @@ void NgbaMemoryRegisterRamReset(TUint32 aFlags)
 
     if (aFlags & (1u << 6))
     {
-        Mem::FillZ(
-            &gIo[0x060],
-            0x48
-        );
-        NgbaAudioReset();
+        NgbaApuReset();
     }
 
     if (aFlags & (1u << 7))
@@ -1555,13 +1548,13 @@ void NgbaMemoryTickTimers(TInt aCycles)
     if (!gReady || aCycles <= 0)
         return;
 
-    TBool overflowed = EFalse;
+    TInt overflowCount = 0;
 
     for (TInt i = 0; i < 4; ++i)
     {
         if (!gTimerEnabled[i])
         {
-            overflowed = EFalse;
+            overflowCount = 0;
             continue;
         }
 
@@ -1569,21 +1562,25 @@ void NgbaMemoryTickTimers(TInt aCycles)
         const TUint16 control = IoU16(base + 2);
 
         TUint32 ticks = 0;
+        TUint32 div = 1;
+        TUint32 fracBefore = 0;
+        const TBool cascade = (i > 0 && (control & 0x0004u) != 0);
 
-        if (i > 0 && (control & 0x0004u) != 0)
+        if (cascade)
         {
-            // Cascade: naik 1 setiap timer sebelumnya overflow.
-            ticks = overflowed ? 1u : 0u;
+            // Cascade: naik sebanyak overflow timer sebelumnya.
+            ticks = static_cast<TUint32>(overflowCount);
         }
         else
         {
-            const TUint32 div = static_cast<TUint32>(KTimerDiv[control & 3u]);
+            div = static_cast<TUint32>(KTimerDiv[control & 3u]);
+            fracBefore = gTimerFrac[i];
             gTimerFrac[i] += static_cast<TUint32>(aCycles);
             ticks = gTimerFrac[i] / div;
             gTimerFrac[i] -= ticks * div;
         }
 
-        overflowed = EFalse;
+        overflowCount = 0;
 
         if (ticks == 0)
             continue;
@@ -1594,16 +1591,101 @@ void NgbaMemoryTickTimers(TInt aCycles)
         {
             const TUint32 reload = IoU16(base);
             const TUint32 period = 0x10000u - reload;
+            const TUint32 over = counter - 0x10000u;
 
-            overflowed = ETrue;
+            // Jumlah overflow pada potongan waktu ini.
+            overflowCount = static_cast<TInt>(1u + over / period);
 
             if (control & 0x0040u)
                 NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (3 + i)));
 
-            counter = reload + ((counter - 0x10000u) % period);
+            // Timer 0/1 menggerakkan FIFO Direct Sound: beri tahu APU kapan
+            // (dalam siklus dari awal potongan) overflow terjadi.
+            if (i <= 1)
+            {
+                TInt firstCycle;
+                TInt periodCycles;
+
+                if (cascade)
+                {
+                    firstCycle = aCycles / 2;
+                    periodCycles = aCycles / (overflowCount + 1);
+                }
+                else
+                {
+                    const TUint32 firstTicks = 0x10000u - gTimerCounter[i];
+                    const TUint32 first = firstTicks * div;
+
+                    firstCycle = (first > fracBefore)
+                        ? static_cast<TInt>(first - fracBefore)
+                        : 0;
+                    periodCycles = static_cast<TInt>(period * div);
+                }
+
+                NgbaApuTimerOverflow(
+                    i, overflowCount, firstCycle, periodCycles
+                );
+            }
+
+            counter = reload + (over % period);
         }
 
         gTimerCounter[i] = counter;
+    }
+
+    // Majukan APU setelah semua peristiwa timer diketahui.
+    NgbaApuAdvance(aCycles);
+}
+
+// Isi ulang FIFO Direct Sound dengan 4 word lewat DMA 1 (FIFO A) atau
+// DMA 2 (FIFO B) berjenis "special" (timing = 3).
+void NgbaMemoryRunFifoDma(TInt aFifo)
+{
+    if (!gReady || aFifo < 0 || aFifo > 1)
+        return;
+
+    const TUint32 fifoAddress = 0x040000A0u + static_cast<TUint32>(aFifo) * 4u;
+
+    for (TInt ch = 1; ch <= 2; ++ch)
+    {
+        if (!gDmaEnabled[ch])
+            continue;
+
+        const TInt base = 0xB0 + ch * 12;
+        const TUint16 ctrl = IoU16(base + 10);
+
+        if (((ctrl >> 12) & 3) != 3)
+            continue;
+
+        if ((gDmaDst[ch] & ~3u) != fifoAddress)
+            continue;
+
+        const TInt srcCtl = (ctrl >> 7) & 3;
+        TUint32 src = gDmaSrc[ch] & ~3u;
+
+        for (TInt n = 0; n < 4; ++n)
+        {
+            NgbaMemoryWrite32(fifoAddress, NgbaMemoryRead32(src));
+
+            if (srcCtl == 1)
+                src -= 4u;
+            else if (srcCtl != 2)
+                src += 4u;
+        }
+
+        gDmaSrc[ch] = src;
+
+        if (ctrl & (1u << 14))
+            NgbaMemoryRaiseIrq(static_cast<TUint16>(1u << (8 + ch)));
+
+        // DMA suara tanpa "repeat" hanya berjalan sekali.
+        if ((ctrl & (1u << 9)) == 0)
+        {
+            gDmaEnabled[ch] = EFalse;
+            gIo[base + 11] &= 0x7F;
+        }
+
+        return;
     }
 }
 
