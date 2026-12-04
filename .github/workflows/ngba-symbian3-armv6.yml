@@ -166,6 +166,16 @@ jobs:
             -iname 'as.exe' -o -iname 'ld.exe' -o \
             -iname 'as' -o -iname 'ld' \
           \) -printf '%p (%s bytes)\\n' | sort | tee -a "$report"
+          echo '--- Inspect candidate assembler and linker binaries ---' | tee -a "$report"
+          while IFS= read -r tool; do
+            echo "BINUTIL: $tool" | tee -a "$report"
+            file "$tool" | tee -a "$report"
+            objdump -f "$tool" 2>&1 | head -8 | tee -a "$report" || true
+            strings "$tool" | grep -E -m 12 'GNU assembler|GNU ld|ARM|arm-none|Symbian|version [0-9]' | tee -a "$report" || true
+          done < <(find "$payload" "$gcce_root" -type f \( -iname 'as.exe' -o -iname 'ld.exe' -o -iname 'arm-none-symbianelf-as*' -o -iname 'arm-none-symbianelf-ld*' \) | sort -u)
+          echo '--- GCCE internal executable and search paths ---' | tee -a "$report"
+          find "$gcce_root" -type f \( -iname 'as*' -o -iname 'collect2*' -o -iname 'ld*' \) -printf '%p (%s bytes)\\n' | sort | tee -a "$report"
+          wine "$gxx" -print-search-dirs 2>&1 | tee -a "$report" || true
           echo '--- GCCE driver verbose object command (small standalone probe) ---' | tee -a "$report"
           wine "$gxx" -v -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
           if test -s "$work/smoke/ngba_probe.o"; then
