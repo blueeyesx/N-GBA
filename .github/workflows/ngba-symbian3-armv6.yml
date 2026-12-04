@@ -142,11 +142,20 @@ jobs:
           cp "$mingw_bindir/ld.exe" "$target_bindir/ld.exe"
           cp "$mingw_bindir/as.exe" "$target_bindir/arm-none-symbianelf-as.exe"
           cp "$mingw_bindir/ld.exe" "$target_bindir/arm-none-symbianelf-ld.exe"
-          export COMPILER_PATH="$target_bindir:$bindir"
-          export PATH="$target_bindir:$bindir:$mingw_bindir:$PATH"
+          # GCCE invokes the assembler by the bare name "as". Put the
+          # verified Symbian ARM-capable SBS assembler beside the compiler
+          # and force GCC's program search to that Windows-visible directory.
+          cp "$mingw_bindir/as.exe" "$bindir/as.exe"
+          cp "$mingw_bindir/ld.exe" "$bindir/ld.exe"
+          export COMPILER_PATH="$bindir:$target_bindir"
+          export PATH="$bindir:$target_bindir:$mingw_bindir:$PATH"
           echo "GCCE_TARGET_BINUTILS=$target_bindir" | tee -a "$report"
+          echo "GCCE_COMPILER_BINUTILS=$bindir" | tee -a "$report"
+          wine "$bindir/as.exe" --version 2>&1 | head -5 | tee -a "$report"
           test -s "$target_bindir/as.exe"
           test -s "$target_bindir/ld.exe"
+          test -s "$bindir/as.exe"
+          test -s "$bindir/ld.exe"
           mkdir -p "$work/smoke" "$RUNNER_TEMP/wine-prefix"
           cat > "$work/smoke/ngba_probe.cpp" <<'CPP'
           extern "C" int ngba_armv6_probe(int a, int b) {
@@ -196,7 +205,7 @@ jobs:
           find "$gcce_root" -type f \( -iname 'as*' -o -iname 'collect2*' -o -iname 'ld*' \) -printf '%p (%s bytes)\\n' | sort | tee -a "$report"
           wine "$gxx" -print-search-dirs 2>&1 | tee -a "$report" || true
           echo '--- GCCE driver verbose object command (small standalone probe) ---' | tee -a "$report"
-          wine "$gxx" -v -B "$mingw_bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
+          wine "$gxx" -v -B "$bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report" || true
           if test -s "$work/smoke/ngba_probe.o"; then
             file "$work/smoke/ngba_probe.o" | tee -a "$report"
             objdump -f "$work/smoke/ngba_probe.o" 2>&1 | tee -a "$report"
@@ -308,7 +317,7 @@ jobs:
             for include_dir in "${private_header_dirs[@]}"; do
               extra_include_args+=(-I "$include_dir")
             done
-            if wine "$gxx" -B "$mingw_bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
+            if wine "$gxx" -B "$bindir/" -c -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$object" "$source" 2>&1 | tee -a "$report"; then
               test -s "$object"
               file "$object" | tee -a "$report"
               objdump -f "$object" 2>&1 | tee -a "$report"
