@@ -26,7 +26,7 @@
   dengan SDK Symbian (tidak ada akses jaringan di sini). Inti emulasi diuji
   di PC dengan program ARM uji (tests/host_core/run.sh): reproduksi layar
   putih dengan pengaturan lama, hilang dengan perbaikan.
-- Belum ada: audio, penyimpanan SRAM/Flash ke file, multi-touch.
+- Belum ada: multi-touch. (Audio ditambahkan di Pembaruan 6.)
 - Instruksi yang belum didukung CPU akan menampilkan "UNSUPPORTED OP:..".
 - Jika build gagal (mis. RFbsSession tidak ter-link), kirim log lengkapnya.
 
@@ -89,3 +89,55 @@ tahap inisialisasi (bukan sekadar forced blank).
 Cara membantu: jalankan Pokemon sekitar 1-2 menit, tekan MENU (keluar game),
 lalu kirim file log. Baris SNAP menunjukkan apakah game macet di loop, menunggu
 IRQ, atau hanya lambat.
+
+## Pembaruan 6: Suara, volume, mono/stereo
+Emulasi audio GBA baru di `src/gba_apu.cc` (+ `src/audio_out.cc` untuk keluaran).
+
+- 4 kanal PSG: persegi 1 (dengan sweep) dan 2, wave (RAM 2x16 byte), noise;
+  length counter, envelope, frame sequencer 512 Hz.
+- Direct Sound A/B: FIFO 32 byte, digerakkan Timer 0/1, diisi ulang DMA 1/2
+  (timing "special"). Mixer memakai SOUNDBIAS dan penjepitan 10-bit.
+- Menu: PENGATURAN > SUARA. Baris: SUARA hidup/mati, VOLUME 0-100%
+  (Enter = naik 20%, kiri/kanan = 10%), KELUARAN stereo/mono. Tersimpan di
+  C:\Data\N-GBA\ (sound_on.dat, volume.dat, stereo.dat).
+- Keluaran 22050 Hz stereo 16-bit lewat thread audio terpisah
+  (CMdaAudioOutputStream). Mono = kiri dan kanan digabung di mixer.
+- Bila suara mati atau backend gagal, sampel tidak dihitung (hemat CPU);
+  FIFO/DMA suara tetap berjalan agar perilaku game tidak berubah.
+- Workflow mendeteksi header/target audio di SDK. Jika build dengan backend
+  gagal, workflow otomatis membangun ulang TANPA keluaran audio dan memberi
+  peringatan (file symbian-targets.txt dan build-first-try.log ikut di artifact).
+
+Pengujian di PC: `tests/host_core/run.sh` menjalankan apu_test.cpp (frekuensi
+440 Hz / 256 Hz / 1 kHz tepat, length, envelope, noise, FIFO+DMA tanpa putus,
+mono/stereo, volume, flush/trim ring buffer).
+
+Belum diuji: kompilasi dengan SDK Symbian dan suara di Nokia E6 asli. Jika
+emulasi belum mencapai 59,7 fps, suara akan terputus-putus (ini wajar).
+
+## Pembaruan 7: aplikasi tidak bisa dibuka di E6
+Gejala: setelah v6 (suara), ikon N-GBA tidak membuka apa pun di E6.
+
+Penyebab (dari inspeksi .exe hasil build v6):
+- Backend audio selalu ikut terkompilasi: audio_out.cc punya
+  `#ifndef NGBA_AUDIO_OUT / #define NGBA_AUDIO_OUT 1` di baris atas, jadi
+  "build tanpa audio" di workflow tidak pernah benar-benar tanpa audio.
+- Akibatnya .exe mengimpor `mediaclientaudiostream.dll` secara statis. Impor
+  statis dicek loader Symbian SEBELUM kode kita jalan; bila DLL/ordinal tidak
+  cocok dengan firmware E6, proses gagal dimuat tanpa pesan apa pun.
+- Impor lain (euser, ws32, gdi, fbscli, efsrv, libc, libpthread, drtaeabi)
+  sama seperti build sebelumnya yang sudah terbukti jalan di E6.
+
+Perbaikan:
+- audio_out.cc: backend audio sekarang MATI kecuali NGBA_AUDIO_OUT
+  didefinisikan eksplisit.
+- Workflow: input `audio` (workflow_dispatch, bawaan false). Tanpa audio,
+  Symbian::AudioStream tidak di-link dan NGBA_AUDIO_OUT tidak didefinisikan.
+- Workflow menampilkan daftar DLL impor dan GAGAL bila build tanpa audio
+  masih mengimpor mediaclientaudiostream.dll.
+- Emulasi suara (APU) tetap ada; hanya keluaran ke speaker yang dimatikan.
+
+Keterbatasan: belum dikompilasi/diuji di sini (tidak ada SDK Symbian dan
+jaringan) dan belum diuji di E6 asli. Setelah build, pastikan daftar DLL di
+log "Inspect E32 executable" tidak memuat mediaclientaudiostream.dll.
+Untuk mencoba suara lagi: Run workflow, centang `audio`.
