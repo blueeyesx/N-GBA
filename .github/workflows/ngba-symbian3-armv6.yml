@@ -134,6 +134,19 @@ jobs:
           echo "SYMBIAN_BINUTILS=$mingw_bindir" | tee -a "$report"
           wine "$mingw_bindir/as.exe" --version 2>&1 | head -5 | tee -a "$report"
           wine "$mingw_bindir/ld.exe" --version 2>&1 | head -5 | tee -a "$report"
+          # GCCE 4.4.1 searches its target-specific bin directory for as/ld.
+          # The SDK's SBS MinGW tools are the actual ARM-capable GNU binutils.
+          target_bindir="$gcce_root/arm-none-symbianelf/bin"
+          mkdir -p "$target_bindir"
+          cp "$mingw_bindir/as.exe" "$target_bindir/as.exe"
+          cp "$mingw_bindir/ld.exe" "$target_bindir/ld.exe"
+          cp "$mingw_bindir/as.exe" "$target_bindir/arm-none-symbianelf-as.exe"
+          cp "$mingw_bindir/ld.exe" "$target_bindir/arm-none-symbianelf-ld.exe"
+          export COMPILER_PATH="$target_bindir:$bindir"
+          export PATH="$target_bindir:$bindir:$mingw_bindir:$PATH"
+          echo "GCCE_TARGET_BINUTILS=$target_bindir" | tee -a "$report"
+          test -s "$target_bindir/as.exe"
+          test -s "$target_bindir/ld.exe"
           mkdir -p "$work/smoke" "$RUNNER_TEMP/wine-prefix"
           cat > "$work/smoke/ngba_probe.cpp" <<'CPP'
           extern "C" int ngba_armv6_probe(int a, int b) {
