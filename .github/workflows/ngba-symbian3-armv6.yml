@@ -207,7 +207,7 @@ jobs:
           echo '--- GCCE driver verbose object command (small standalone probe) ---' | tee -a "$report"
           # GCCE's driver cannot spawn its assembler under Wine from a POSIX path.
           # Run the matching Symbian SDK ARM-capable GNU assembler explicitly.
-          wine "$gxx" -v -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.s" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report"
+          wine "$gxx" -v -B "$bindir/" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.s" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report"
           test -s "$work/smoke/ngba_probe.s"
           wine "$mingw_bindir/as.exe" -v -march=armv6t2 -mfpu=vfp -mfloat-abi=soft -meabi=5 -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.s" 2>&1 | tee -a "$report"
           if test -s "$work/smoke/ngba_probe.o"; then
@@ -322,7 +322,7 @@ jobs:
               extra_include_args+=(-I "$include_dir")
             done
             assembly="$work/ngba-objects/$(basename "${source%.*}").s"
-            if wine "$gxx" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$assembly" "$source" 2>&1 | tee -a "$report" &&
+            if wine "$gxx" -B "$bindir/" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$assembly" "$source" 2>&1 | tee -a "$report" &&
                test -s "$assembly" &&
                wine "$mingw_bindir/as.exe" -march=armv6t2 -mfpu=vfp -mfloat-abi=soft -meabi=5 -o "$object" "$assembly" 2>&1 | tee -a "$report"; then
               test -s "$object"
