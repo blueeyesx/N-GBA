@@ -75,7 +75,8 @@ jobs:
       - name: Install Symbian SDK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          mkdir -p "$HOME/dev"
           symbian sdk install "$HOME/dev/symbian-sdk" \
             --archive "$RUNNER_TEMP/symbian-sdk.tar.gz"
           symbian toolchain probe
@@ -458,26 +459,42 @@ jobs:
             --artifact "$EXE" \
             --output "$OUT"
 
-          SIS="$OUT/ngba_native_gui.sis"
+          mapfile -t SIS_FILES < <(
+            find "$OUT" -maxdepth 2 -type f -name '*.sis' | sort
+          )
 
-          if [ ! -s "$SIS" ]; then
+          if [ "${#SIS_FILES[@]}" -eq 0 ]; then
             echo "ERROR: SIS not generated."
             find "$PROJECT/.symbian" \
               -maxdepth 7 -type f || true
             exit 1
           fi
 
-          ls -lh "$SIS"
+          printf 'Generated SIS package(s):\n'
+          printf '%s\n' "${SIS_FILES[@]}"
+          ls -lh "${SIS_FILES[@]}"
 
       - name: Inspect SIS
         shell: bash
         run: |
           set -e
 
-          SIS="$PROJECT/.symbian/package/ngba_native_gui.sis"
+          set -euo pipefail
 
-          symbian inspect --format sis "$SIS" \
-            | tee "$RUNNER_TEMP/ngba-sis-inspection.txt"
+          mapfile -t SIS_FILES < <(
+            find "$PROJECT/.symbian/package" -maxdepth 2 \
+              -type f -name '*.sis' | sort
+          )
+
+          if [ "${#SIS_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: No SIS package available for inspection."
+            exit 1
+          fi
+
+          for SIS in "${SIS_FILES[@]}"; do
+            echo "Inspecting: $SIS"
+            symbian inspect --format sis "$SIS"
+          done | tee "$RUNNER_TEMP/ngba-sis-inspection.txt"
 
       - name: Upload N-GBA Nokia E6 artifact
         if: always()
