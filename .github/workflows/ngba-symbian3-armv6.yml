@@ -1,93 +1,111 @@
-# Inspect the original Nokia Symbian^3 SDK v1.0 installer payload before choosing its build procedure.
 name: N-GBA - Symbian^3 SDK v1.0 Probe
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
-      - ".github/workflows/ngba-symbian3-armv6.yml"
+      - '.github/workflows/ngba-symbian3-armv6.yml'
 
 permissions:
   contents: read
 
 jobs:
   sdk-probe:
-    name: Inspect Symbian^3 SDK v1.0 installer payload
-    runs-on: windows-2022
-    timeout-minutes: 120
+    name: Inspect Nokia Symbian^3 SDK and GCCE 4.4.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout N-GBA
-        uses: actions/checkout@v4
+      - name: Install SDK archive inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unshield p7zip-full file binutils
 
       - name: Download and verify exact SDK Release asset
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $url = "https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
-          $archive = Join-Path $env:RUNNER_TEMP "Symbian_3_SDK_v1_0_en.zip"
-          $expected = "8838d687f0f80146338ca851185bb94700200be3bd32127b074201c76824b1d3"
+          set -euo pipefail
+          url='https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
+          archive="$RUNNER_TEMP/Symbian_3_SDK_v1_0_en.zip"
+          expected='8838d687f0f80146338ca851185bb94700200be3bd32127b074201c76824b1d3'
 
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          if (!(Test-Path $archive) -or (Get-Item $archive).Length -ne 866381862) {
-            throw "SDK archive size does not match the Release asset."
-          }
+          curl -fL --retry 3 "$url" -o "$archive"
+          actual="$(sha256sum "$archive" | awk '{print $1}')"
+          size="$(stat -c '%s' "$archive")"
+          echo "SDK_SIZE=$size"
+          echo "SDK_SHA256=$actual"
+          test "$size" = '866381862'
+          test "$actual" = "$expected"
 
-          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          Write-Host "SDK bytes: $((Get-Item $archive).Length)"
-          Write-Host "SDK SHA256: $actual"
-          if ($actual -ne $expected) { throw "SDK SHA256 mismatch." }
-
-          "SDK_ARCHIVE=$archive" | Out-File $env:GITHUB_ENV -Append
-
-      - name: Extract outer ZIP installer
-        shell: pwsh
+      - name: Extract InstallShield data1.cab
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $root = Join-Path $env:RUNNER_TEMP "symbian3-sdk-installer"
-          New-Item -ItemType Directory -Force $root | Out-Null
-          7z x "$env:SDK_ARCHIVE" "-o$root" -y
-          if ($LASTEXITCODE -ne 0) { throw "Outer ZIP extraction failed." }
+          set -euo pipefail
+          root="$RUNNER_TEMP/symbian3-sdk"
+          outer="$root/outer"
+          payload="$root/payload"
+          mkdir -p "$outer" "$payload"
 
-          Get-Content (Join-Path $root "GCCE_readme.txt")
-          Get-Content (Join-Path $root "releasenotes.txt") -TotalCount 180
-          "SDK_INSTALLER_ROOT=$root" | Out-File $env:GITHUB_ENV -Append
+          7z x "$RUNNER_TEMP/Symbian_3_SDK_v1_0_en.zip" "-o$outer" -y
+          cab="$outer/data1.cab"
+          test -f "$cab"
+          file "$cab"
+          unshield x -d "$payload" "$cab"
 
-      - name: Inspect InstallShield CAB payload
-        shell: pwsh
+          echo '=== EXTRACTED SDK TOP-LEVEL ==='
+          find "$payload" -maxdepth 3 -type d | sort | head -200
+          echo '=== GCCE DOCUMENTATION ==='
+          readme="$(find "$payload" -iname 'GCCE_readme.txt' -print -quit)"
+          test -n "$readme"
+          cat "$readme"
+
+          echo "SDK_PAYLOAD=$payload" >> "$GITHUB_ENV"
+
+      - name: Inspect GCCE installer and SDK build tools
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $root = $env:SDK_INSTALLER_ROOT
-          $cab = Join-Path $root "data2.cab"
-          $listing = Join-Path $env:RUNNER_TEMP "symbian3-sdk-data2-list.txt"
+          set -euo pipefail
+          payload="$SDK_PAYLOAD"
+          report="$RUNNER_TEMP/symbian3-gcce-toolchain-report.txt"
+          installer="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2008-q3-67.exe"
+          legacy="$payload/CPP_Toolchain/epoc32/tools/distrib/arm-none-symbianelf-2005-q1c.exe"
 
-          7z l -slt "$cab" | Out-File $listing -Encoding utf8
-          if ($LASTEXITCODE -ne 0) { throw "Could not inspect data2.cab." }
+          test -f "$installer"
+          {
+            echo '=== GCCE INSTALLER FILES ==='
+            ls -lh "$installer" "$legacy"
+            echo
+            echo '=== GCCE 2008 INSTALLER TYPE ==='
+            file "$installer"
+            echo
+            echo '=== GCCE 2008 INSTALLER ARCHIVE CONTENTS ==='
+            7z l -slt "$installer" 2>&1 || true
+          } | tee "$report"
 
-          $payload = Join-Path $env:RUNNER_TEMP "symbian3-sdk-cab-payload"
-          New-Item -ItemType Directory -Force $payload | Out-Null
-          7z x "$cab" "-o$payload" -y
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract data2.cab payload." }
+          out="$RUNNER_TEMP/gcce-installer-extracted"
+          mkdir -p "$out"
+          7z x "$installer" "-o$out" -y || true
 
-          $inventory = Join-Path $env:RUNNER_TEMP "symbian3-sdk-payload-inventory.txt"
-          $files = Get-ChildItem $payload -Recurse -File -ErrorAction Stop
-          "Payload root: $payload" | Set-Content $inventory
-          "Total extracted files: $($files.Count)" | Add-Content $inventory
-          "Compiler/build candidates:" | Add-Content $inventory
-          $files | Where-Object {
-            $_.Name -match '(?i)(gcc|g\+\+|armcc|armcpp|make|abld|bldmake|sbs|mifconv|devices|setup|perl|epocroot|gcce)' -or
-            $_.FullName -match '(?i)epoc32|gcce|winscw|tools'
-          } | Select-Object -ExpandProperty FullName | Add-Content $inventory
+          {
+            echo
+            echo '=== GCCE EXECUTABLE CANDIDATES ==='
+            find "$out" -type f \( -iname 'arm-none-symbianelf-gcc*' -o -iname 'arm-none-symbianelf-g++*' -o -iname 'arm-none-symbianelf-as*' -o -iname 'arm-none-symbianelf-ld*' -o -iname 'gcc.exe' -o -iname 'g++.exe' \) -printf '%p (%s bytes)\n' | head -300 || true
+            echo
+            echo '=== SBS AND SDK BUILD TOOL CANDIDATES ==='
+            find "$payload" -type f \( -iname 'sbs' -o -iname 'sbs.exe' -o -iname 'abld.bat' -o -iname 'bldmake.bat' -o -iname 'make.exe' -o -iname 'makesis.exe' -o -iname 'signsis.exe' -o -iname 'devices.exe' \) -printf '%p (%s bytes)\n' | head -300 || true
+            echo
+            echo '=== SDK BUILD CONFIGURATION ==='
+            find "$payload" -type f \( -iname 'gcce.xml' -o -iname '*.hrh' -o -iname '*.mmp' -o -iname 'bld.inf' \) -printf '%p\n' | head -300 || true
+          } | tee -a "$report"
 
-          Get-Content $inventory -TotalCount 300
-          "SDK_CAB_PAYLOAD=$payload" | Out-File $env:GITHUB_ENV -Append
+          echo "GCCE_REPORT=$report" >> "$GITHUB_ENV"
 
-      - name: Upload SDK installer and toolchain inspection
+      - name: Upload Symbian^3 SDK and GCCE inspection report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: N-GBA-Symbian3-SDK-v1-Toolchain-Inspection
-          if-no-files-found: warn
+          name: N-GBA-Symbian3-SDK-v1-GCCE-Inspection
           path: |
-            ${{ runner.temp }}/symbian3-sdk-data2-list.txt
-            ${{ runner.temp }}/symbian3-sdk-payload-inventory.txt
+            ${{ runner.temp }}/symbian3-gcce-toolchain-report.txt
+          if-no-files-found: warn
