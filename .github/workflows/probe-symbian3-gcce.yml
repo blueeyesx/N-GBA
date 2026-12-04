@@ -12,82 +12,59 @@ permissions:
 
 jobs:
   probe:
-    name: Extract and identify GCCE 4.4.1 compiler
-    runs-on: windows-latest
+    name: Inspect InstallShield payload for GCCE 4.4.1
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Download mirrored SDK
-        shell: pwsh
+      - name: Install archive inspection tools
         run: |
-          $ErrorActionPreference = 'Stop'
-          $url = 'https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
-          $zip = Join-Path $env:RUNNER_TEMP 'symbian3-sdk.zip'
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          if ((Get-Item $zip).Length -lt 800000000) { throw 'SDK archive is unexpectedly small' }
-          Get-Item $zip | Format-List FullName,Length
+          sudo apt-get update
+          sudo apt-get install -y unshield p7zip-full
 
-      - name: Extract SDK CAB files and inspect GCCE installer
-        shell: pwsh
+      - name: Download and inspect Symbian SDK payload
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'sdk-probe'
-          $outer = Join-Path $root 'outer'
-          $cabRoot = Join-Path $root 'cab-payloads'
-          $inner = Join-Path $root 'gcce-installer'
-          New-Item -ItemType Directory -Force -Path $outer,$cabRoot,$inner | Out-Null
-          $report = Join-Path $env:RUNNER_TEMP 'gcce-installer-report.txt'
-          $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
-          if (!(Test-Path $seven)) { $seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
-          if (!$seven) { throw '7-Zip executable not found on runner' }
+          set -uo pipefail
+          url='https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip'
+          root="$RUNNER_TEMP/sdk-probe"
+          outer="$root/outer"
+          extracted="$root/installshield"
+          report="$RUNNER_TEMP/gcce-installer-report.txt"
+          mkdir -p "$outer" "$extracted"
+          : > "$report"
 
-          '=== EXTRACT OUTER SDK ZIP ===' | Set-Content $report
-          & $seven x (Join-Path $env:RUNNER_TEMP 'symbian3-sdk.zip') "-o$outer" -y 2>&1 | Tee-Object -FilePath $report -Append
-          $cabs = @(Get-ChildItem $outer -Recurse -File -Filter '*.cab')
-          "CAB_COUNT=$($cabs.Count)" | Tee-Object -FilePath $report -Append
-          if ($cabs.Count -eq 0) { throw 'No CAB files found after extracting SDK ZIP' }
+          echo '=== DOWNLOAD SDK ===' | tee -a "$report"
+          curl -fL "$url" -o "$RUNNER_TEMP/symbian3-sdk.zip"
+          stat -c 'SDK_SIZE=%s' "$RUNNER_TEMP/symbian3-sdk.zip" | tee -a "$report"
 
-          foreach ($cab in $cabs) {
-            $dest = Join-Path $cabRoot $cab.BaseName
-            New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            "=== EXTRACT CAB: $($cab.FullName) ===" | Tee-Object -FilePath $report -Append
-            & $seven x $cab.FullName "-o$dest" -y 2>&1 | Tee-Object -FilePath $report -Append
-          }
+          echo '=== EXTRACT OUTER ZIP ===' | tee -a "$report"
+          7z x "$RUNNER_TEMP/symbian3-sdk.zip" "-o$outer" -y 2>&1 | tee -a "$report"
+          mapfile -t cabs < <(find "$outer" -type f -iname '*.cab' | sort)
+          printf 'CAB_COUNT=%s\n' "${#cabs[@]}" | tee -a "$report"
 
-          '=== FIND GCCE INSTALLER IN CAB PAYLOADS ===' | Tee-Object -FilePath $report -Append
-          $installer = Get-ChildItem $cabRoot -Recurse -File |
-            Where-Object { $_.Name -match 'symbian-adt-4\.4.*arm-none-symbianelf.*\.exe' } |
-            Select-Object -First 1
-          if (!$installer) {
-            Get-ChildItem $cabRoot -Recurse -File |
-              Where-Object { $_.Name -match 'gcce|arm-none-symbianelf|symbian.*toolchain' } |
-              Select-Object -ExpandProperty FullName | Tee-Object -FilePath $report -Append
-            throw 'GCCE installer executable not found inside extracted CAB payloads'
-          }
+          for cab in "${cabs[@]}"; do
+            echo "=== CAB FILE: $cab ===" | tee -a "$report"
+            file "$cab" | tee -a "$report"
+            echo '--- InstallShield listing ---' | tee -a "$report"
+            unshield l "$cab" 2>&1 | tee -a "$report" || true
+            dest="$extracted/$(basename "$cab" .cab)"
+            mkdir -p "$dest"
+            echo '--- InstallShield extraction ---' | tee -a "$report"
+            unshield x -d "$dest" "$cab" 2>&1 | tee -a "$report" || true
+            echo '--- 7-Zip archive listing ---' | tee -a "$report"
+            7z l -slt "$cab" 2>&1 | tee -a "$report" || true
+          done
 
-          "INSTALLER=$($installer.FullName)" | Tee-Object -FilePath $report -Append
-          "INSTALLER_SIZE=$($installer.Length)" | Tee-Object -FilePath $report -Append
-          '=== INSTALLER ARCHIVE LISTING ===' | Tee-Object -FilePath $report -Append
-          & $seven l -slt $installer.FullName 2>&1 | Tee-Object -FilePath $report -Append
-          '=== EXTRACT INSTALLER PAYLOAD ===' | Tee-Object -FilePath $report -Append
-          & $seven x $installer.FullName "-o$inner" -y 2>&1 | Tee-Object -FilePath $report -Append
+          echo '=== SEARCH EXTRACTED FILES ===' | tee -a "$report"
+          find "$extracted" -type f -printf '%p (%s bytes)\n' | tee -a "$report" | head -n 500
+          echo '=== GCCE / ARM TOOLCHAIN CANDIDATES ===' | tee -a "$report"
+          find "$extracted" -type f | grep -Ei 'gcce|arm-none-symbianelf|symbian.*toolchain|gcc.*\.exe$' | tee -a "$report" || true
 
-          '=== COMPILER EXECUTABLE CANDIDATES ===' | Tee-Object -FilePath $report -Append
-          $candidates = @(Get-ChildItem $inner -Recurse -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^(arm-none-symbianelf-(gcc|g\+\+)|gcc|g\+\+)\.exe$' })
-          $candidates | Select-Object -ExpandProperty FullName | Tee-Object -FilePath $report -Append
-          '=== TOOLCHAIN BIN DIRECTORIES ===' | Tee-Object -FilePath $report -Append
-          Get-ChildItem $inner -Recurse -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq 'bin' } | Select-Object -ExpandProperty FullName | Tee-Object -FilePath $report -Append
+          echo '=== POSSIBLE INSTALLER ARCHIVES ===' | tee -a "$report"
+          find "$extracted" -type f \( -iname '*.exe' -o -iname '*.msi' -o -iname '*.zip' -o -iname '*.7z' -o -iname '*.tar*' \) -printf '%p (%s bytes)\n' | tee -a "$report" || true
 
-          if ($candidates.Count -eq 0) {
-            'Compiler binaries not directly exposed by 7-Zip; installer may require execution.' | Tee-Object -FilePath $report -Append
-          } else {
-            foreach ($compiler in $candidates) {
-              "=== COMPILER VERSION: $($compiler.FullName) ===" | Tee-Object -FilePath $report -Append
-              & $compiler.FullName --version 2>&1 | Tee-Object -FilePath $report -Append
-            }
-          }
-          Get-Content $report
+          echo '=== REPORT COMPLETE ==='
+          cat "$report"
 
       - name: Upload GCCE installer report
         if: always()
