@@ -12,15 +12,15 @@ permissions:
 
 jobs:
   probe:
-    name: Extract InstallShield CAB and inspect GCCE
+    name: Inspect Symbian3 SDK installer contents
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      - name: Install CAB extraction tools
+      - name: Install inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y unshield p7zip-full
+          sudo apt-get install -y p7zip-full cabextract unshield
 
       - name: Download mirrored SDK
         shell: bash
@@ -31,52 +31,71 @@ jobs:
           test "$(stat -c%s "$RUNNER_TEMP/symbian3-sdk.zip")" -gt 800000000
           ls -lh "$RUNNER_TEMP/symbian3-sdk.zip"
 
-      - name: Extract InstallShield CAB and inventory toolchain
+      - name: Inventory outer installer and probe embedded CAB
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           work="$RUNNER_TEMP/sdk-probe"
-          mkdir -p "$work/outer" "$work/extracted"
-          7z x "$RUNNER_TEMP/symbian3-sdk.zip" data2.cab "-o$work/outer" -y
+          mkdir -p "$work/outer" "$work/cab-extracted"
+          report="$RUNNER_TEMP/gcce-payload-report.txt"
+
+          {
+            echo "=== OUTER SDK ZIP CONTENTS ==="
+            7z l -slt "$RUNNER_TEMP/symbian3-sdk.zip"
+          } > "$report" 2>&1
+
+          7z x "$RUNNER_TEMP/symbian3-sdk.zip" -o"$work/outer" -y > "$RUNNER_TEMP/outer-extract.log" 2>&1
+          echo >> "$report"
+          echo "=== EXTRACTED INSTALLER FILES ===" >> "$report"
+          find "$work/outer" -maxdepth 3 -type f -printf '%P (%s bytes)\n' | sort >> "$report"
+
           cab="$work/outer/data2.cab"
-          test -s "$cab"
+          if [ -s "$cab" ]; then
+            {
+              echo
+              echo "=== DATA2.CAB FILE IDENTIFICATION ==="
+              file "$cab"
+              ls -lh "$cab"
+              echo
+              echo "=== 7-ZIP CAB LISTING ATTEMPT ==="
+              7z l -slt "$cab"
+            } >> "$report" 2>&1 || true
 
-          {
-            echo "=== CAB file details ==="
-            file "$cab"
-            ls -lh "$cab"
-            echo
-            echo "=== InstallShield CAB listing ==="
-            unshield l "$cab"
-          } | tee "$RUNNER_TEMP/gcce-payload-report.txt"
+            echo >> "$report"
+            echo "=== 7-ZIP CAB EXTRACTION ATTEMPT ===" >> "$report"
+            7z x "$cab" -o"$work/cab-extracted" -y >> "$report" 2>&1 || true
 
-          unshield x -d "$work/extracted" "$cab" 2>&1 | tee "$RUNNER_TEMP/unshield-extract.log"
+            echo >> "$report"
+            echo "=== CABEXTRACT ATTEMPT ===" >> "$report"
+            cabextract -d "$work/cab-extracted" "$cab" >> "$report" 2>&1 || true
 
-          {
-            echo
-            echo "=== GCCE / ARM toolchain / SBS matches in extracted files ==="
-            find "$work/extracted" -type f \\( \
-              -iname '*gcc*' -o -iname '*g++*' -o -iname '*arm-none-symbian*' -o \
-              -iname '*gcce*' -o -iname '*sbs*' -o -iname '*symbian-adt*' \\
-            \\) -printf '%P\\n' | sort
-            echo
-            echo "=== Extracted file count ==="
-            find "$work/extracted" -type f | wc -l
-            echo
-            echo "=== Extracted directory size ==="
-            du -sh "$work/extracted"
-          } | tee -a "$RUNNER_TEMP/gcce-payload-report.txt"
-
-          if ! find "$work/extracted" -type f | grep -Eiq '(^|/)(arm-none-symbian[^/]*-)?(gcc|g\+\+)(-[0-9.]+)?$|gcce|symbian-adt'; then
-            echo "No obvious GCCE compiler filenames found; review the complete CAB listing above." | tee -a "$RUNNER_TEMP/gcce-payload-report.txt"
+            echo >> "$report"
+            echo "=== UNSHIELD LIST ATTEMPT ===" >> "$report"
+            unshield l "$cab" >> "$report" 2>&1 || true
+          else
+            echo "data2.cab not found in outer ZIP." >> "$report"
           fi
 
-      - name: Upload SDK payload inventory
+          {
+            echo
+            echo "=== GCCE / ARM / SBS MATCHES FROM ALL EXTRACTED FILES ==="
+            find "$work" -type f \\( -iname '*gcc*' -o -iname '*g++*' -o -iname '*arm-none-symbian*' -o -iname '*gcce*' -o -iname '*sbs*' -o -iname '*symbian-adt*' \\) -printf '%P\n' | sort
+            echo
+            echo "=== TOTAL EXTRACTED FILES ==="
+            find "$work" -type f | wc -l
+            echo
+            echo "=== TOTAL EXTRACTED SIZE ==="
+            du -sh "$work"
+          } >> "$report" 2>&1
+
+          cat "$report"
+
+      - name: Upload SDK inspection report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Symbian3-SDK-GCCE-Payload-Inventory
+          name: Symbian3-SDK-Installer-Inspection
           path: |
             ${{ runner.temp }}/gcce-payload-report.txt
-            ${{ runner.temp }}/unshield-extract.log
+            ${{ runner.temp }}/outer-extract.log
           if-no-files-found: warn
