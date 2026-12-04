@@ -8,142 +8,64 @@ permissions:
 
 jobs:
   probe:
-    name: Inspect Symbian3 SDK installer payload
-    runs-on: windows-latest
+    name: Inspect InstallShield SDK payload
+    runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      - name: Download mirrored SDK
-        shell: pwsh
+      - name: Install archive inspection tools
         run: |
-          $ErrorActionPreference = "Stop"
-          $url = "https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
-          $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          if (!(Test-Path $zip) -or (Get-Item $zip).Length -lt 800MB) {
-            throw "SDK archive download is incomplete."
-          }
-          Get-Item $zip | Format-List FullName,Length
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full unshield
 
-      - name: Identify installer format and extract payload candidates
-        shell: pwsh
+      - name: Download and inspect SDK installer
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
-          if (!(Test-Path $sevenZip)) {
-            choco install 7zip -y --no-progress
-          }
-          if (!(Test-Path $sevenZip)) { throw "7-Zip was not installed." }
+          set -euo pipefail
+          URL="https://github.com/blueeyesx/N-GBA/releases/download/symbian3-sdk-v1/Symbian_3_SDK_v1_0_en.zip"
+          WORK="$RUNNER_TEMP/sdk-probe"
+          mkdir -p "$WORK"
+          curl -fL "$URL" -o "$WORK/sdk.zip"
+          test "$(stat -c%s "$WORK/sdk.zip")" -gt 800000000
+          cd "$WORK"
+          7z x sdk.zip -y
+          REPORT="$RUNNER_TEMP/gcce-payload-report.txt"
+          {
+            echo "=== SDK archive ==="
+            stat -c 'ZIP size: %s bytes' sdk.zip
+            echo
+            echo "=== GCCE readme ==="
+            if [ -f GCCE_readme.txt ]; then cat GCCE_readme.txt; else echo "GCCE_readme.txt missing"; fi
+            echo
+            echo "=== InstallShield tool version ==="
+            unshield -V || true
+            echo
+            echo "=== Cabinet/header inventory ==="
+            ls -lh data*.cab data*.hdr 2>/dev/null || true
+            echo
+            echo "=== List data1.cab (with data1.hdr alongside) ==="
+            if [ -f data1.cab ]; then unshield -D 2 l data1.cab 2>&1 || true; fi
+            echo
+            echo "=== List data2.cab (with data1.hdr alongside) ==="
+            if [ -f data2.cab ]; then unshield -D 2 l data2.cab 2>&1 || true; fi
+            echo
+            echo "=== Extract data1.cab ==="
+            if [ -f data1.cab ]; then mkdir -p extract-data1; unshield -D 2 -d extract-data1 x data1.cab 2>&1 || true; fi
+            echo
+            echo "=== Extract data2.cab ==="
+            if [ -f data2.cab ]; then mkdir -p extract-data2; unshield -D 2 -d extract-data2 x data2.cab 2>&1 || true; fi
+            echo
+            echo "=== GCCE / SBSv2 files found ==="
+            find extract-data1 extract-data2 -type f 2>/dev/null | grep -Ei '(^|/)(arm-none-symbianelf-(gcc|g\+\+|ld)|gcc(\.exe)?|g\+\+(\.exe)?|sbs(\.bat)?|abld(\.bat)?)(/|$)|gcce|symbian.*(gcc|sbs)' || true
+            echo
+            echo "=== Extracted file counts ==="
+            find extract-data1 extract-data2 -type f 2>/dev/null | wc -l
+          } | tee "$REPORT"
 
-          $zip = "$env:RUNNER_TEMP\symbian3-sdk.zip"
-          $work = "$env:RUNNER_TEMP\sdk-probe"
-          $cabDir = Join-Path $work "cab"
-          $sevenDir = Join-Path $work "seven"
-          $expandDir = Join-Path $work "expand"
-          $reportPath = "$env:RUNNER_TEMP\gcce-payload-report.txt"
-          New-Item -ItemType Directory -Force -Path $cabDir,$sevenDir,$expandDir | Out-Null
-          $report = [System.Collections.Generic.List[string]]::new()
-
-          $report.Add("=== SDK ZIP ===")
-          $report.Add("ZIP size: $((Get-Item $zip).Length) bytes")
-
-          $report.Add("")
-          $report.Add("=== GCCE readme bundled at ZIP root ===")
-          $readmeOut = Join-Path $work "GCCE_readme.txt"
-          & $sevenZip e $zip "GCCE_readme.txt" "-o$work" -y | Out-Null
-          if (Test-Path $readmeOut) {
-            $report.AddRange([string[]](Get-Content $readmeOut))
-          } else {
-            $report.Add("GCCE_readme.txt could not be extracted.")
-          }
-
-          $data1 = Join-Path $work "data1.cab"
-          & $sevenZip e $zip "data1.cab" "-o$work" -y | Out-Null
-          if (Test-Path $data1) {
-            $report.Add("")
-            $report.Add("=== data1.cab format listing ===")
-            $data1Listing = & $sevenZip l $data1 2>&1
-            $report.Add("7-Zip data1.cab listing exit: $LASTEXITCODE")
-            $report.AddRange([string[]]$data1Listing)
-          }
-          $zipListing = & $sevenZip l -slt $zip 2>&1
-          $zipExit = $LASTEXITCODE
-          $report.Add("7-Zip ZIP listing exit: $zipExit")
-          $report.AddRange([string[]]$zipListing)
-          $cabEntries = @($zipListing | Where-Object { [string]$_ -match '(?i)Path = .*\.(cab|msi|exe)$' })
-          $report.Add("")
-          $report.Add("=== Installer/archive entries inside ZIP ===")
-          if ($cabEntries.Count) { $report.AddRange([string[]]$cabEntries) }
-          else { $report.Add("No CAB/MSI/EXE entries identified in ZIP listing.") }
-
-          $cab = Join-Path $work "data2.cab"
-          $extractOutput = & $sevenZip x $zip "data2.cab" "-o$work" -y 2>&1
-          $extractExit = $LASTEXITCODE
-          $report.Add("")
-          $report.Add("=== Extract data2.cab from ZIP ===")
-          $report.Add("7-Zip exit: $extractExit")
-          $report.AddRange([string[]]$extractOutput)
-
-          if (Test-Path $cab) {
-            $file = Get-Item $cab
-            $report.Add("data2.cab size: $($file.Length) bytes")
-            $stream = [System.IO.File]::OpenRead($cab)
-            try {
-              $buffer = New-Object byte[] 64
-              $read = $stream.Read($buffer,0,$buffer.Length)
-            } finally { $stream.Dispose() }
-            $header = [BitConverter]::ToString($buffer,0,$read)
-            $ascii = -join ($buffer[0..([Math]::Max(0,$read-1))] | ForEach-Object { if ($_ -ge 32 -and $_ -le 126) { [char]$_ } else { "." } })
-            $report.Add("First bytes (hex): $header")
-            $report.Add("First bytes (text): $ascii")
-
-            $report.Add("")
-            $report.Add("=== 7-Zip automatic format detection and extraction ===")
-            $sevenOutput = & $sevenZip x $cab "-o$sevenDir" -y 2>&1
-            $sevenExit = $LASTEXITCODE
-            $report.Add("7-Zip extraction exit: $sevenExit")
-            $report.AddRange([string[]]$sevenOutput)
-
-            $report.Add("")
-            $report.Add("=== Windows expand.exe extraction attempt ===")
-            $expandOutput = & "$env:SystemRoot\System32\expand.exe" -F:* $cab $expandDir 2>&1
-            $expandExit = $LASTEXITCODE
-            $report.Add("expand.exe extraction exit: $expandExit")
-            $report.AddRange([string[]]$expandOutput)
-          } else {
-            $report.Add("ERROR: data2.cab was not extracted from the ZIP.")
-          }
-
-          $report.Add("")
-          $report.Add("=== GCCE / SBSv2 files found in extracted content ===")
-          $patterns = '(?i)(arm-none-symbianelf-(gcc|g\+\+|ld)|\\(gcc|g\+\+|sbs)(\.exe|\.bat)?$|sbs\.bat|gcce.*(xml|txt)|symbian-adt-4\.4-172)'
-          $found = @()
-          foreach ($root in @($sevenDir,$expandDir)) {
-            if (Test-Path $root) {
-              $found += Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -match $patterns } |
-                ForEach-Object { $_.FullName }
-            }
-          }
-          if ($found.Count) { $report.AddRange([string[]]($found | Sort-Object -Unique)) }
-          else { $report.Add("No matching GCCE/SBSv2 filenames found by these extraction attempts.") }
-
-          $report.Add("")
-          $report.Add("=== Extracted file counts ===")
-          foreach ($root in @($sevenDir,$expandDir)) {
-            if (Test-Path $root) {
-              $count = (Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
-              $report.Add("$root : $count files")
-            }
-          }
-
-          $report | Set-Content -Path $reportPath -Encoding UTF8
-          Get-Content $reportPath
-
-      - name: Upload SDK payload inventory and diagnostics
+      - name: Upload SDK payload inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Symbian3-SDK-GCCE-Payload-Inventory
+          name: Symbian3-SDK-GCCE-InstallShield-Inventory
           path: ${{ runner.temp }}/gcce-payload-report.txt
           if-no-files-found: warn
