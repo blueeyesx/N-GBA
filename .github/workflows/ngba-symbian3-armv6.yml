@@ -179,6 +179,17 @@ jobs:
           else
             echo 'SDK_HEADER_MISSING=bitgdi/bitgcextradata.h' | tee -a "$report"
           fi
+          windowserver_header="$(find "$payload" -type f -iname windowserverconstants.h -print -quit || true)"
+          if test -n "$windowserver_header"; then
+            windowserver_include_root="$(dirname "$(dirname "$windowserver_header")")"
+            echo "WINDOWSERVER_CONSTANTS_HEADER=$windowserver_header" | tee -a "$report"
+            echo "WINDOWSERVER_INCLUDE_ROOT=$windowserver_include_root" | tee -a "$report"
+            system_include_args+=(-I "$windowserver_include_root")
+          else
+            echo 'SDK_HEADER_MISSING=graphics/windowserverconstants.h' | tee -a "$report"
+            echo '--- SDK graphics include directories ---' | tee -a "$report"
+            find "$payload" -type d -iname graphics -print | sort | tee -a "$report"
+          fi
           echo '--- Resolve SDK private-header dependencies ---' | tee -a "$report"
           private_header_dirs=()
           while IFS= read -r header; do
