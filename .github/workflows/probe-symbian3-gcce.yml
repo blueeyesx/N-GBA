@@ -46,8 +46,14 @@ jobs:
           $cab = Join-Path $outer "data2.cab"
           if (!(Test-Path $cab)) { throw "data2.cab was not found after extraction." }
 
-          $listing = & $sevenZip l -slt $cab
-          if ($LASTEXITCODE -ne 0) { throw "Could not inspect data2.cab." }
+          # Use Windows' native Cabinet utility: some InstallShield CAB variants
+          # are extractable from the SDK installer but cannot be listed by 7-Zip.
+          $listing = & expand.exe -D $cab 2>&1
+          $listExitCode = $LASTEXITCODE
+          if ($listExitCode -ne 0) {
+            $listing | Set-Content "$env:RUNNER_TEMP\cab-list-error.txt"
+            throw "Windows expand.exe could not inspect data2.cab (exit $listExitCode)."
+          }
 
           $patterns = @(
             "arm-none-symbianelf-g++.exe",
