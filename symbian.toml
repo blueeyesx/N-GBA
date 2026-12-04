@@ -1,5 +1,5 @@
 [project]
-architecture = "armv5t"
+architecture = "armv6"
 name = "ngba_native_gui"
 kind = "e32-import-experiment"
 cmake_preset = "symbian-pic"
