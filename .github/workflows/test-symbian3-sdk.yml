@@ -3,6 +3,7 @@ name: Test Original Symbian3 SDK Archive
 on:
   push:
     branches:
+      - main
       - test-symbian3-sdk
     paths:
       - ".github/workflows/test-symbian3-sdk.yml"
