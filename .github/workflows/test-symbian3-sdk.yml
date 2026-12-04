@@ -83,3 +83,48 @@ jobs:
               if not (has_headers or has_gcce_libs or has_setup):
                   raise SystemExit("Archive structure did not match an expected Symbian SDK layout.")
           PY
+
+      - name: Inspect installer metadata and CAB payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y cabextract unshield poppler-utils
+          python3 - "$RUNNER_TEMP/symbian3-sdk.zip" "$RUNNER_TEMP/sdk-payload" <<'PY'
+          import sys, zipfile, pathlib
+          archive, out = sys.argv[1], pathlib.Path(sys.argv[2])
+          out.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(archive) as z:
+              for name in ("GCCE_readme.txt", "releasenotes.txt", "QT_application_build_howto.txt",
+                           "Nokia Symbian^3 SDK Installation Guide.pdf", "data1.cab", "data2.cab",
+                           "com-nokia-s60-s60sdk_5_0.nbm"):
+                  try:
+                      data = z.read(name)
+                  except KeyError:
+                      print("MISSING:", name)
+                      continue
+                  target = out / pathlib.Path(name).name
+                  target.write_bytes(data)
+                  print("EXTRACTED:", name, "bytes=", len(data))
+                  if name.lower().endswith(".txt"):
+                      print("\n===== " + name + " =====")
+                      print(data.decode("utf-8", errors="replace")[:12000])
+          PY
+
+          echo "== CAB file identification =="
+          file "$RUNNER_TEMP/sdk-payload/"*.cab || true
+
+          echo "== CAB extract/list attempts =="
+          for cab in "$RUNNER_TEMP/sdk-payload/"*.cab; do
+            [ -f "$cab" ] || continue
+            echo "===== $cab : cabextract ====="
+            cabextract -l "$cab" 2>&1 | head -100 || true
+            echo "===== $cab : unshield ====="
+            unshield l "$cab" 2>&1 | head -100 || true
+          done
+
+          PDF="$RUNNER_TEMP/sdk-payload/Nokia Symbian^3 SDK Installation Guide.pdf"
+          if [ -s "$PDF" ]; then
+            echo "== Installation guide text =="
+            pdftotext "$PDF" - | head -240 || true
+          fi
