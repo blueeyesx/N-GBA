@@ -231,3 +231,5 @@ jobs:
           name: N-GBA-Symbian3-GCCE-ARMv6-Validation
           path: ${{ runner.temp }}/ngba-symbian3-gcce-validation.txt
           if-no-files-found: warn
+
+# Trigger validation run for the Symbian^3 GCCE ARMv6 toolchain.
