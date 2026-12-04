@@ -1,8 +1,14 @@
 
+# Build trigger: verify the latest N-GBA v6 source and SIS packaging.
 name: N-GBA - Nokia E6 Native GUI
 
 on:
   workflow_dispatch:
+    inputs:
+      audio:
+        description: "Aktifkan keluaran suara (CMdaAudioOutputStream). Bawaan: false"
+        type: boolean
+        default: false
   push:
     paths:
       - "src/app.cc"
@@ -14,10 +20,10 @@ on:
       - "src/arm7tdmi.h"
       - "src/gba_memory.cc"
       - "src/gba_memory.h"
-      - "src/gba_audio.cc"
-      - "src/gba_audio.h"
-      - "src/gba_audio_output.cc"
-      - "src/gba_audio_output.h"
+      - "src/gba_apu.cc"
+      - "src/gba_apu.h"
+      - "src/audio_out.cc"
+      - "src/gba_audio_out.h"
       - "src/gba_ppu.cc"
       - "src/gba_ppu.h"
       - "src/gba_screen_view.cc"
@@ -94,10 +100,10 @@ jobs:
             src/arm7tdmi.h \
             src/gba_memory.cc \
             src/gba_memory.h \
-            src/gba_audio.cc \
-            src/gba_audio.h \
-            src/gba_audio_output.cc \
-            src/gba_audio_output.h \
+            src/gba_apu.cc \
+            src/gba_apu.h \
+            src/audio_out.cc \
+            src/gba_audio_out.h \
             src/gba_ppu.cc \
             src/gba_ppu.h \
             src/gba_screen_view.h \
@@ -165,23 +171,20 @@ jobs:
           cp src/gba_memory.cc \
             "$PROJECT/src/gba_memory.cc"
 
-          cp src/gba_audio.h \
-            "$PROJECT/src/gba_audio.h"
+          cp src/gba_apu.h \
+            "$PROJECT/src/gba_apu.h"
 
-          cp src/gba_audio.h \
-            "$PROJECT/gba_audio.h"
+          cp src/gba_apu.h \
+            "$PROJECT/gba_apu.h"
 
-          cp src/gba_audio.cc \
-            "$PROJECT/src/gba_audio.cc"
+          cp src/gba_apu.cc \
+            "$PROJECT/src/gba_apu.cc"
 
-          cp src/gba_audio_output.h \
-            "$PROJECT/src/gba_audio_output.h"
+          cp src/audio_out.h \
+            "$PROJECT/src/audio_out.h"
 
-          cp src/gba_audio_output.h \
-            "$PROJECT/gba_audio_output.h"
-
-          cp src/gba_audio_output.cc \
-            "$PROJECT/src/gba_audio_output.cc"
+          cp src/audio_out.cc \
+            "$PROJECT/src/audio_out.cc"
 
           cp src/gba_ppu.h \
             "$PROJECT/src/gba_ppu.h"
@@ -247,6 +250,8 @@ jobs:
 
       - name: Configure CMake
         shell: bash
+        env:
+          WITH_AUDIO: ${{ inputs.audio }}
         run: |
           set -e
 
@@ -264,8 +269,8 @@ jobs:
               src/rom_loader.cc
               src/arm7tdmi.cc
               src/gba_memory.cc
-              src/gba_audio.cc
-              src/gba_audio_output.cc
+              src/gba_apu.cc
+              src/audio_out.cc
               src/gba_ppu.cc
               src/gba_screen_view.cc
               src/cpu_selftest.cc
@@ -280,12 +285,6 @@ jobs:
               Symbian::BitmapGdi
               Symbian::FontStore
               Symbian::FileServer
-              Symbian::AudioStream
-          )
-
-          symbian_enable_native_leaves(
-              ngba_native_gui
-              SOURCES src/gba_audio_output.cc
           )
 
           target_compile_options(
@@ -295,6 +294,21 @@ jobs:
               -fno-strict-aliasing
           )
           CMAKE
+
+          # Backend audio hanya ditambahkan bila diminta (workflow_dispatch,
+          # input audio = true). Bawaan: TANPA audio, supaya .exe tidak
+          # mengimpor mediaclientaudiostream.dll dan aplikasi bisa dibuka.
+          if [ "$WITH_AUDIO" = "true" ]; then
+            echo "== Backend audio DIAKTIFKAN =="
+            cat >> "$PROJECT/CMakeLists.txt" <<'CMAKE_AUDIO'
+
+          target_link_libraries(ngba_native_gui PRIVATE Symbian::AudioStream)
+          symbian_enable_native_leaves(ngba_native_gui SOURCES src/audio_out.cc)
+          target_compile_definitions(ngba_native_gui PRIVATE NGBA_AUDIO_OUT=1)
+          CMAKE_AUDIO
+          else
+            echo "== Backend audio DIMATIKAN (bawaan) =="
+          fi
 
           cat "$PROJECT/CMakeLists.txt"
 
@@ -347,10 +361,10 @@ jobs:
           test -s "$PROJECT/src/arm7tdmi.cc"
           test -s "$PROJECT/src/gba_memory.h"
           test -s "$PROJECT/src/gba_memory.cc"
-          test -s "$PROJECT/src/gba_audio.h"
-          test -s "$PROJECT/src/gba_audio.cc"
-          test -s "$PROJECT/src/gba_audio_output.h"
-          test -s "$PROJECT/src/gba_audio_output.cc"
+          test -s "$PROJECT/src/gba_apu.h"
+          test -s "$PROJECT/src/gba_apu.cc"
+          test -s "$PROJECT/src/audio_out.h"
+          test -s "$PROJECT/src/audio_out.cc"
           test -s "$PROJECT/src/gba_ppu.h"
           test -s "$PROJECT/src/gba_ppu.cc"
           test -s "$PROJECT/src/gba_screen_view.h"
@@ -365,11 +379,12 @@ jobs:
           grep -q 'NgbaMemoryInit' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaMemoryRead32' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaMemoryWrite32' "$PROJECT/src/gba_memory.cc"
-          grep -q 'NgbaAudioTickCycles' "$PROJECT/src/gba_audio.cc"
-          grep -q 'NgbaAudioReadPcm' "$PROJECT/src/gba_audio.cc"
-          grep -q 'CMdaAudioOutputStream' "$PROJECT/src/gba_audio_output.cc"
-          grep -q 'NgbaAudioOutputThread' "$PROJECT/src/gba_audio_output.cc"
-          grep -q 'NgbaAudioWriteIo8' "$PROJECT/src/gba_memory.cc"
+          grep -q 'NgbaApuAdvance' "$PROJECT/src/gba_apu.cc"
+          grep -q 'NgbaApuAdvance' "$PROJECT/src/gba_apu.cc"
+          grep -q 'NgbaApuRead' "$PROJECT/src/gba_apu.cc"
+          grep -q 'NgbaAudioOutBackendAvailable' "$PROJECT/src/audio_out.cc"
+          grep -q 'NgbaAudioOutStart' "$PROJECT/src/audio_out.cc"
+          grep -q 'NgbaApuWrite' "$PROJECT/src/gba_memory.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/cpu_selftest.cc"
           grep -q 'NgbaCpuRunSelfTests' "$PROJECT/src/rom_loader.cc"
           grep -q 'NgbaPpuRunFrame' "$PROJECT/src/gba_ppu.cc"
@@ -418,7 +433,48 @@ jobs:
         run: |
           set -e
 
-          symbian app build --project "$PROJECT"
+          echo "== Header audio yang ada di SDK =="
+          find "$HOME/dev/symbian-sdk" \( -iname '*audiooutputstream*' \
+            -o -iname '*AudioStream*' \) 2>/dev/null | head -30 || true
+
+          set +e
+          symbian app build --project "$PROJECT" 2>&1 \
+            | tee "$RUNNER_TEMP/build-first-try.log"
+          RC=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$RC" -ne 0 ] && grep -q 'NGBA_AUDIO_OUT' \
+              "$PROJECT/CMakeLists.txt"; then
+            echo "::warning::Build dengan backend audio GAGAL (kode $RC)."
+            echo "::warning::Mengulang TANPA keluaran audio (SIS akan SENYAP)."
+            echo "::warning::Penyebabnya ada di build-first-try.log."
+
+            python3 - "$PROJECT/CMakeLists.txt" <<'PYFIX'
+          import pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          text = path.read_text()
+          text = re.sub(
+              r'target_compile_definitions\(\s*ngba_native_gui\s+PRIVATE\s+NGBA_AUDIO_OUT=1\s*\)',
+              '', text)
+          path.write_text(text)
+          PYFIX
+
+            rm -rf "$PROJECT/.symbian/build"
+            RC=0
+            symbian app build --project "$PROJECT" || RC=$?
+          fi
+
+          if [ "$RC" -ne 0 ]; then
+            echo "BUILD FAILED. Dumping ELF program headers for diagnosis."
+            find "$PROJECT/.symbian" -type f -name '*.elf' -print
+            while IFS= read -r ELF; do
+              echo "===== ELF PROGRAM HEADERS: $ELF ====="
+              readelf -lW "$ELF" || true
+              echo "===== ELF SECTION HEADERS: $ELF ====="
+              readelf -SW "$ELF" || true
+            done < <(find "$PROJECT/.symbian" -type f -name '*.elf' -print)
+            exit 1
+          fi
 
           EXE="$PROJECT/.symbian/build/ngba_native_gui.exe"
 
@@ -441,6 +497,18 @@ jobs:
 
           symbian inspect --format e32 "$EXE" \
             | tee "$RUNNER_TEMP/ngba-e32-inspection.txt"
+
+          echo "== DLL yang diimpor .exe =="
+          grep -E '^\s+Dll:' "$RUNNER_TEMP/ngba-e32-inspection.txt" \
+            | sort -u
+
+          if [ "${{ inputs.audio }}" != "true" ] && \
+             grep -qi 'mediaclientaudiostream' \
+               "$RUNNER_TEMP/ngba-e32-inspection.txt"; then
+            echo "ERROR: .exe masih mengimpor mediaclientaudiostream.dll."
+            echo "Aplikasi bisa gagal dibuka di ponsel."
+            exit 1
+          fi
 
       - name: Package SIS
         shell: bash
@@ -489,3 +557,4 @@ jobs:
             ${{ runner.temp }}/ngba_native_gui/.symbian/package/
             ${{ runner.temp }}/ngba-e32-inspection.txt
             ${{ runner.temp }}/ngba-sis-inspection.txt
+            ${{ runner.temp }}/build-first-try.log
