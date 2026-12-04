@@ -142,16 +142,19 @@ jobs:
 
           echo | tee -a "$report"
           echo '=== N-GBA SYMBIAN SOURCE COMPILE TEST ===' | tee -a "$report"
-          toolchain="$payload/CPP_Toolchain"
-          api="$payload/CPP_API"
-          include="$api/epoc32/include"
-          gcce_header="$(find "$include" -type f -path '*/gcce/gcce.h' -print -quit)"
+          toolchain="$(find "$payload" -type d -name CPP_Toolchain -print -quit || true)"
+          api="$(find "$payload" -type d -name CPP_API -print -quit || true)"
+          gcce_header="$(find "$payload" -type f -path '*/epoc32/include/gcce/gcce.h' -print -quit || true)"
+          echo "CPP_TOOLCHAIN=$toolchain" | tee -a "$report"
+          echo "CPP_API=$api" | tee -a "$report"
           echo "GCCE_HEADER=$gcce_header" | tee -a "$report"
           if test -z "$gcce_header"; then
-            echo 'ERROR: gcce.h was not found in extracted SDK epoc32 tree.' | tee -a "$report"
-            find "$api/epoc32/include" -maxdepth 5 -type f -iname '*gcce*' -print | head -100 | tee -a "$report"
+            echo 'ERROR: gcce.h was not found anywhere in the extracted SDK payload.' | tee -a "$report"
+            find "$payload" -type f -iname 'gcce.h' -print | tee -a "$report"
             exit 1
           fi
+          include="$(dirname "$(dirname "$gcce_header")")"
+          echo "EPOC_INCLUDE=$include" | tee -a "$report"
           echo '--- Resolve SDK private-header dependencies ---' | tee -a "$report"
           private_header_dirs=()
           while IFS= read -r header; do
