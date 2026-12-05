@@ -228,7 +228,7 @@ jobs:
           # Run the matching Symbian SDK ARM-capable GNU assembler explicitly.
           wine "$gxx" -v -B "$bindir/" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -o "$work/smoke/ngba_probe.s" "$work/smoke/ngba_probe.cpp" 2>&1 | tee -a "$report"
           test -s "$work/smoke/ngba_probe.s"
-          wine "$mingw_as" -v -march=armv6t2 -mfpu=vfp -mfloat-abi=soft -meabi=5 -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.s" 2>&1 | tee -a "$report"
+          wine "$mingw_as" -v -march=armv6 -mfloat-abi=soft -meabi=5 -o "$work/smoke/ngba_probe.o" "$work/smoke/ngba_probe.s" 2>&1 | tee -a "$report"
           if test -s "$work/smoke/ngba_probe.o"; then
             file "$work/smoke/ngba_probe.o" | tee -a "$report"
             objdump -f "$work/smoke/ngba_probe.o" 2>&1 | tee -a "$report"
@@ -343,7 +343,7 @@ jobs:
             assembly="$work/ngba-objects/$(basename "${source%.*}").s"
             if wine "$gxx" -B "$bindir/" -S -march=armv6t2 -marm -msoft-float -fno-exceptions -fno-rtti -fpermissive -D__SYMBIAN32__ -D__GCCE__ -D_UNICODE -DUNICODE -include "$gcce_header" -I "$compat" -I "$include" "${system_include_args[@]}" "${extra_include_args[@]}" -I include -I core -I ui -I src -o "$assembly" "$source" 2>&1 | tee -a "$report" &&
                test -s "$assembly" &&
-               wine "$mingw_as" -march=armv6t2 -mfpu=vfp -mfloat-abi=soft -meabi=5 -o "$object" "$assembly" 2>&1 | tee -a "$report"; then
+               wine "$mingw_as" -march=armv6 -mfloat-abi=soft -meabi=5 -o "$object" "$assembly" 2>&1 | tee -a "$report"; then
               test -s "$object"
               file "$object" | tee -a "$report"
               objdump -f "$object" 2>&1 | tee -a "$report"
