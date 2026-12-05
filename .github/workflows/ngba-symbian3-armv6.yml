@@ -142,7 +142,9 @@ jobs:
             mingw_as="$symbian_as"
             mingw_ld="$symbian_ld"
           else
-            mingw_as="$(find "$payload" -type f -iname as.exe -print | grep -Ei '/(mingw|mingw32)/bin/as\.exe
+            mingw_as="$(find "$payload" -type f -path '*/mingw/bin/as.exe' -print -quit || true)"
+            mingw_ld="$(find "$payload" -type f -path '*/mingw/bin/ld.exe' -print -quit || true)"
+          fi
           if test -z "$mingw_as" || test -z "$mingw_ld"; then
             echo 'ERROR: SDK GNU assembler/linker not found in extracted payload.' | tee -a "$report"
             find "$payload" -type f \( -iname as.exe -o -iname ld.exe \) -print | sort | tee -a "$report"
